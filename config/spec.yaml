@@ -13,3 +13,16 @@ imaging:
   image_size_px: [1200, 1200]
 material:
   aluminium_density_g_cm3: 2.70
+circularity:
+  # ALL VALUES BELOW ARE ASSUMPTIONS (not measured, not Nestle data). Edit to run scenarios.
+  collection_rate: 0.98        # share of rejected metal that is segregated and collected
+  remelt_yield: 0.95           # share of collected metal that comes out of remelting (5% melt loss)
+  emission_factor_primary_kg_co2e_per_kg: 16.7     # primary aluminium, typical global average
+  emission_factor_secondary_kg_co2e_per_kg: 0.84   # recycled aluminium, ~5% of the primary figure
+  early_detection_share: 0.30  # MODELLED: share of rejected metal that acting on inspection data
+                               # (recalibrate/stop the line early) would not have produced at all
+  routes:                      # route per defect class: remelt | rework_candidate
+    oversize: remelt
+    oval: remelt
+    dent: rework_candidate
+    scratch: rework_candidate

@@ -17,6 +17,12 @@ class Spec:
     pixels_per_mm: float
     image_size_px: tuple
     aluminium_density_g_cm3: float
+    collection_rate: float
+    remelt_yield: float
+    ef_primary: float
+    ef_secondary: float
+    early_detection_share: float
+    routes: dict
 
 
 def load_spec(path=DEFAULT_SPEC) -> Spec:
@@ -31,4 +37,10 @@ def load_spec(path=DEFAULT_SPEC) -> Spec:
         pixels_per_mm=c["imaging"]["pixels_per_mm"],
         image_size_px=tuple(c["imaging"]["image_size_px"]),
         aluminium_density_g_cm3=c["material"]["aluminium_density_g_cm3"],
+        collection_rate=c["circularity"]["collection_rate"],
+        remelt_yield=c["circularity"]["remelt_yield"],
+        ef_primary=c["circularity"]["emission_factor_primary_kg_co2e_per_kg"],
+        ef_secondary=c["circularity"]["emission_factor_secondary_kg_co2e_per_kg"],
+        early_detection_share=c["circularity"]["early_detection_share"],
+        routes=c["circularity"]["routes"],
     )
