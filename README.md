@@ -163,12 +163,15 @@ It works **without any API key** (rules mode); an LLM is optional.
   shift effects), circularity KPIs, and a read-only SQL tool (one SELECT, read-only connection, row cap).
 - **Rules mode**: the report and the Q&A answers are templated text from the same tool outputs; Q&A maps keywords
   (why / recover / drift / coil / machine / shift) to tools and is labelled "rules mode".
-- **LLM mode**: set `ANTHROPIC_API_KEY` (see `.env.example`; default model `claude-sonnet-5-5`, override with
-  `LLM_MODEL`; OpenAI needs `LLM_PROVIDER=openai`, `LLM_MODEL` and `langchain-openai`). The model writes the report
-  from the evidence JSON and answers questions with a tool-calling agent. Any number in its text that cannot be
-  traced to tool outputs makes the report fall back to rules mode (with a note); Q&A answers get a warning.
-  Prompts live in `src/lidinspect/agent/prompts.py`. **With a key, evidence derived from the database (simulated
-  data here) is sent to the LLM provider.**
+- **LLM mode** (OpenAI via `langchain-openai`): put `OPENAI_API_KEY=...` in a local `.env` file (copy
+  `.env.example`; `.env` is git-ignored) or export it. The default model is `gpt-5.6-luna` (cheap, supports tool
+  calling); change it with `LLM_MODEL=...` (model ids change, so check OpenAI's model list if the default is
+  rejected). The model writes the report from the evidence JSON and answers questions with a tool-calling agent.
+  Any number in its text that cannot be traced to tool outputs makes the report fall back to rules mode (with a
+  note); Q&A answers get a warning. Prompts live in `src/lidinspect/agent/prompts.py`. Check your setup with
+  `python -m lidinspect.agent llm-check` (one tiny call; prints only the reply or the error, never the key).
+  **With a key, evidence derived from the database (simulated data here) is sent to OpenAI.** For Docker, pass the
+  same variable to the containers (`env_file: .env` or `OPENAI_API_KEY` in the compose file), never bake it into an image.
 - Thresholds and the corrective-action playbook are in `config/agent.yaml` (hand-written, generic).
 
 ```bash
@@ -176,6 +179,7 @@ python -m lidinspect.agent report                         # shift report (last 2
 python -m lidinspect.agent report --machine M2 --shift night --out reports/m2_night.md
 python -m lidinspect.agent ask "why is M2 night rejecting so much?"
 python -m lidinspect.agent alerts                         # threshold check only, no LLM
+python -m lidinspect.agent llm-check                      # which provider/model, plus one test call
 python -m lidinspect.subscriber --alert-every 100         # print alerts while ingesting MQTT events
 ```
 
@@ -187,7 +191,7 @@ oval/dent problem (die temperature and vibration up), the COIL-B7 scratches and 
 Limitations: the window is counted back from the newest record (the data is simulated, not live); statistics are
 simple (z-tests, a linear trend) and groups overlap (e.g. "night" vs "M2 night"), so overlapping groups are
 listed as secondary; confidence levels are heuristic; the LLM path is covered by tests with fake models only
-(no real provider call has been made in this repo).
+(no real provider call has been made in this repo, so run `llm-check` once with your key).
 
 ## Tests
 
