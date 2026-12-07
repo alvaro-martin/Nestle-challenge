@@ -26,3 +26,11 @@ def demo_db(tmp_path_factory):
                        meta={k: ev[k] for k in ("lot_id", "machine_id", "shift", "coil_batch")})
     db.close()
     return str(path)
+
+
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    """Tests must never use a real key or .env: no network calls and rules mode by default."""
+    for k in ("OPENAI_API_KEY", "LLM_PROVIDER", "LLM_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr("lidinspect.agent.llm._load_dotenv", lambda: None)

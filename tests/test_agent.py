@@ -10,7 +10,7 @@ from pathlib import Path
 
 from lidinspect.agent import graph, rules, tools as T
 from lidinspect.agent.context import Context, load_agent_config
-from lidinspect.agent.llm import get_llm, unverified_numbers
+from lidinspect.agent.llm import DEFAULT_MODELS, get_llm, llm_settings, unverified_numbers
 
 
 @pytest.fixture
@@ -160,9 +160,43 @@ def test_unverified_numbers_helper():
     assert unverified_numbers("rate 25.5%", ev) == ["25.5"]
 
 
-def test_get_llm_none_without_key():
+def test_get_llm_rules_mode_without_key():
     assert get_llm({}) is None
-    assert get_llm({"OPENAI_API_KEY": "x"}) is None  # needs LLM_MODEL
+    assert get_llm({"LLM_PROVIDER": "openai"}) is None  # explicit provider, still no key
+    assert llm_settings({})["has_key"] is False
+
+
+def test_get_llm_picks_openai_when_key_set():
+    """Provider selection only: constructing ChatOpenAI makes no network call."""
+    from langchain_openai import ChatOpenAI
+    m = get_llm({"OPENAI_API_KEY": "sk-test-not-a-real-key"})
+    assert isinstance(m, ChatOpenAI) and m.model_name == DEFAULT_MODELS["openai"]
+    assert llm_settings({"OPENAI_API_KEY": "x"}) == {"provider": "openai", "model": DEFAULT_MODELS["openai"],
+                                                      "has_key": True}
+
+
+def test_get_llm_model_override():
+    m = get_llm({"OPENAI_API_KEY": "sk-test-not-a-real-key", "LLM_MODEL": "my-custom-model"})
+    assert m.model_name == "my-custom-model"
+
+
+def test_get_llm_ignores_real_environment_when_env_given(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-real-env")
+    assert get_llm({}) is None
+
+
+def test_openai_model_class_wires_into_tool_calling_agent(ctx):
+    """The real ChatOpenAI class builds the LangChain agent with our tools (no request is sent)."""
+    from langchain.agents import create_agent
+    from lidinspect.agent.lc_tools import make_tools
+    m = get_llm({"OPENAI_API_KEY": "sk-test-not-a-real-key"})
+    assert create_agent(m, make_tools(ctx)) is not None
+
+
+def test_text_of_handles_block_content():
+    from lidinspect.agent.llm import text_of
+    assert text_of("hi") == "hi"
+    assert text_of([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "ab"
 
 
 # ---- dashboard tab ----------------------------------------------------------------------------
@@ -171,8 +205,6 @@ APP = str(Path(__file__).resolve().parents[1] / "src" / "lidinspect" / "dashboar
 
 
 def test_dashboard_agent_tab_rules_mode(demo_db, monkeypatch):
-    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LLM_PROVIDER"):
-        monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("LIDINSPECT_DB", demo_db)
     at = AppTest.from_file(APP, default_timeout=120).run()
     assert not at.exception and "AI Agent" in [t.label for t in at.tabs]
