@@ -9,4 +9,5 @@ streamlit
 langgraph
 langchain
 langchain-core
-langchain-anthropic
+langchain-openai
+python-dotenv
