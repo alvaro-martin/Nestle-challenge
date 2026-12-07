@@ -1,0 +1,33 @@
+# Agent thresholds and the corrective-action playbook.
+# The playbook is generic domain knowledge written by hand (an assumption), not learned from data.
+window_hours: 24            # investigation window, counted back from the newest record
+drift_lookback_hours: 72    # window used for sensor drift
+reject_rate_threshold: 0.08 # alert when the line (or a group) rejects more than this share
+min_lids_per_group: 25      # ignore groups smaller than this
+z_threshold: 2.5            # two-proportion z-test vs the rest of the line
+lift_threshold: 1.5         # group rate must be at least this multiple of the rest
+effect_threshold: 1.5       # |Cohen d| for a sensor to count as evidence
+drift_t_threshold: 3.0      # t-statistic of the sensor trend (after removing shift effects)
+drift_sigma_threshold: 1.5  # trend change over the window, in residual standard deviations
+sql_row_limit: 200
+
+playbook:
+  sensors:
+    die_temp_c:
+      high: "Inspect the die cooling circuit and die-temperature control on {machine}; recalibrate the setpoint"
+      low: "Check the die heating/cooling control on {machine}"
+    vibration_mm_s:
+      high: "Check press mounting, bearings and tool wear on {machine}; schedule preventive maintenance"
+      low: "Verify the vibration sensor on {machine}"
+    press_force_kn:
+      high: "Verify press-force calibration and tool wear on {machine}; recalibrate before the drift reaches tolerance"
+      low: "Verify press-force calibration on {machine}"
+    line_speed_cpm:
+      high: "Return {machine} to the validated line speed"
+      low: "Check why {machine} is running slower than normal"
+  defects:
+    oval: "Check die alignment and blank feed"
+    dent: "Check handling and transfer points for impacts"
+    oversize: "Check tool wear and press calibration"
+    scratch: "Inspect coil surface and conveyor guides"
+  coil: "Quarantine coil lot {coil} and request a supplier quality check"
