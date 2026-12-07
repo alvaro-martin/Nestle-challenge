@@ -1,200 +1,224 @@
 # Smart Circular Quality Inspection
 
-POC for the Nestlé Brazil challenge: automated dimensional inspection of can lids,
-framed as sustainability. Prevent defects at the source, then quantify and recover the
-unavoidable metal waste.
+**Automated dimensional inspection of can lids and bottoms, framed as sustainability.**
+Prevent defects at the source, then quantify, classify and recover the aluminium waste that cannot be avoided.
 
-> Work in progress. Done: spec config, synthetic lid generator, quality engine, circularity engine + SQLite storage, line simulator + MQTT, Streamlit dashboard, AI agent.
+A working proof of concept for the Nestlé Brazil open-innovation challenge *"Automatização da medição das dimensões de tampas e fundos de latas"* and its sustainability brief (Industry 4.0 for circular economy, lower emissions and smart resource management).
 
-## Setup
+> **Everything here is a simulation.** The lid images are synthetic, all line and sensor data is simulated, and the specifications, tolerances and emission factors are assumptions. No Nestlé data is used. See [Limitations](#limitations-and-what-a-real-pilot-needs).
+
+## The idea
+
+| Pillar | What the POC does |
+|---|---|
+| **Quality** | Computer vision measures every lid in millimetres (diameter, ovality, dent depth, scratches), checks it against the specification and classifies the defect (oversize, oval, dent, scratch). |
+| **Prevent** | Inspection data is joined with simulated line sensors (die temperature, press force, vibration, line speed). An AI agent finds *which machine, shift or coil lot* produces defects, spots sensor drift before defects rise, and recommends corrective actions. Fewer defective lots means less wasted metal, rework and energy. |
+| **Recover** | Each rejected lid becomes a traceable waste record (lot, machine, shift, defect class, mass, recovery route). A circularity dashboard shows kg rejected, recovered and recycled, recovery rate, and CO2e wasted versus avoided by recycling instead of primary production. |
+
+Context from the challenge research (verify the sources before quoting): Brazil recycles about 97.3% of its beverage cans, and secondary aluminium needs roughly 5% of the energy of primary aluminium. That is why *avoiding* defective lids is better than recycling them, and recycling is still the right route for the unavoidable rest.
+
+## Quick start (Docker)
+
+Requires Docker with Compose. No API key needed.
+
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:8502** (the dashboard container listens on 8501; the host port is 8502 so it does not clash with other Streamlit apps; change it with `DASHBOARD_PORT=8501 docker compose up --build`).
+
+The dashboard is populated immediately: a one-shot `seed` service copies a committed demo database (1500 simulated lids over 3 days) into a shared volume. On a clean volume the dashboard is healthy about 45 seconds after start (image already built).
+
+To also stream new simulated lids through the MQTT broker into the same database:
+
+```bash
+docker compose --profile live up --build               # adds the simulator (300 lids by default)
+LIDS=100 SPEED=0 docker compose --profile live up      # options: LIDS, SEED, SPAN_HOURS, SPEED
+docker compose down -v                                 # stop and delete the demo volume
+```
+
+Run the agent from the command line inside the stack:
+
+```bash
+docker compose exec dashboard python -m lidinspect.agent report
+docker compose exec dashboard python -m lidinspect.agent ask "why is M2 night rejecting so much?"
+```
+
+Optional LLM: copy `.env.example` to `.env`, set `OPENAI_API_KEY`, and restart. Without it the agent runs in deterministic *rules mode*.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Line["Simulated line"]
+        SIM["Line simulator<br/>3 machines, 3 shifts, coil lots<br/>sensors + defects (causal)"]
+        GEN["Synthetic lid image<br/>(OpenCV)"]
+    end
+    SIM --> GEN --> QE
+    subgraph Edge["Inspection"]
+        QE["Quality engine<br/>threshold, contour, ellipse fit<br/>mm measurement, rules"]
+    end
+    QE -- "JSON event per lid" --> MQ[("Mosquitto<br/>MQTT")]
+    MQ --> SUB["Subscriber"]
+    SUB --> CE["Circularity engine<br/>mass, route, traceability, CO2e"]
+    CE --> DB[("SQLite<br/>inspections, sensor_readings,<br/>waste_records")]
+    DB --> DASH["Streamlit dashboard<br/>Inspect, Quality, Circularity"]
+    DB --> AG["AI agent (LangGraph)<br/>tools, root causes, report, Q&A"]
+    AG --> DASH
+    UP["Upload / generate a lid"] --> QE
+    QE --> DASH
+```
+
+```
+ simulator --(MQTT: nestle/line/<machine>/inspection)--> Mosquitto --> subscriber --> SQLite
+                                                                                        |
+                              dashboard (Inspect | Quality | Circularity | AI Agent) <-+-> agent (LangGraph)
+```
+
+### Technologies demonstrated
+
+| Industry 4.0 area | In this POC |
+|---|---|
+| Computer vision | OpenCV: Otsu threshold, contours, `fitEllipse`, calibration to mm, rule-based defect classes (no deep learning, on purpose: see below) |
+| Industrial IoT | Simulated line sensors, MQTT (Mosquitto, paho-mqtt), event schema, SQLite store, optional alert hook |
+| AI agents | LangGraph workflow (detect, investigate, recommend, report), LangChain tools, optional OpenAI LLM with a deterministic rules fallback |
+| Data analytics | z-tests of each group against the rest of the line, sensor effect sizes, drift detection, control charts, circularity KPIs |
+| Sustainability | Metal mass, recovery routes, CO2e wasted vs avoided, modelled avoidable waste |
+
+Stack: Python, OpenCV, NumPy, pandas, SQLite, paho-mqtt, Streamlit, Plotly, LangGraph, LangChain, Docker Compose.
+
+## Screenshots
+
+| Inspect a lid | Quality |
+|---|---|
+| ![Inspect a lid](docs/dashboard-inspect.png) | ![Quality](docs/dashboard-quality.png) |
+
+| Circularity | AI Agent |
+|---|---|
+| ![Circularity](docs/dashboard-circularity.png) | ![AI Agent](docs/dashboard-agent.png) |
+
+A sample report written by the agent from the demo database: [docs/sample_shift_report.md](docs/sample_shift_report.md).
+
+## The demo story (planted on purpose)
+
+The simulator links defects to conditions so a root cause exists to be found. The agent finds all three from the data alone:
+
+| Planted cause | What the data shows | What the agent recommends |
+|---|---|---|
+| **M2 on the night shift** runs hot and vibrates | Reject rate 20.0% (others 2 to 11%), mostly oval and dent; die temperature 81 vs 72 °C, vibration 3.0 vs 2.0 mm/s | Inspect the die cooling circuit and setpoint, check press mounting and bearings |
+| **Coil lot COIL-B7** | Scratch rate about 10% vs about 1% on other coils, no sensor explanation | Quarantine the coil lot and ask the supplier for a quality check |
+| **M3 press force drifts up** | Press force +13 kN over 72 h before oversize defects rise (0.6% to 3.4%) | Recalibrate the press force before it reaches tolerance (preventive) |
+
+## How it works
+
+### Quality engine (`src/lidinspect/quality.py`)
+Otsu threshold, outer contour, ellipse fit on the convex hull (so a dent does not bias the fit), conversion to mm with the camera scale from the spec (`calibrate_from_reference()` derives it from a disc of known size), then rules against `config/spec.yaml`:
+
+| Defect | Rule |
+|---|---|
+| oversize | mean diameter outside nominal ± tolerance |
+| oval | major minus minor axis above the ovality tolerance |
+| dent | contour sits inside the fitted ellipse by more than the dent tolerance |
+| scratch | many thin bright pixels (versus the local median) on the central panel |
+
+Accuracy on the 15 synthetic sample lids (ground truth known): **pass/fail and defect class 15/15 correct**; ovality within 0.10 mm, dent depth within 0.10 mm, area within 1%. Measured diameter reads about 0.1 mm high, which is within the 0.20 mm test tolerance and is most likely the synthetic edge rendering. Classical CV was chosen over YOLO because the challenge asks for measured dimensions and specification compliance, which need repeatable sub-millimetre numbers; there is also no labelled data to train a detector.
+
+### Circularity engine (`src/lidinspect/circularity.py`)
+
+- mass (kg) = area (mm²) × thickness (mm) / 1000 × density (g/cm³) / 1000
+- kg recovered = kg rejected × collection rate; kg recycled = kg recovered × remelt yield
+- recovery rate = recovered / rejected; reject rate = rejected lids / inspected lids
+- CO2e wasted = kg rejected × EF primary; CO2e avoided = kg recycled × (EF primary − EF secondary)
+- avoidable waste (**modelled**) = kg rejected × early-detection share
+
+| Assumption (`config/spec.yaml`) | Value |
+|---|---|
+| Lid | 54.0 mm outer diameter, ±0.30 mm, ovality ≤ 0.30 mm, dent ≤ 0.25 mm |
+| Sheet thickness / density | 0.21 mm / 2.70 g/cm³ |
+| Collection rate / remelt yield | 0.98 / 0.95 |
+| Emission factor primary / secondary aluminium | 16.7 / 0.84 kg CO2e per kg (secondary is about 5% of primary) |
+| Early-detection share (modelled) | 0.30 |
+
+### AI agent (`src/lidinspect/agent/`)
+
+```
+ detect --alerts or forced--> investigate --> recommend --> report --> END
+   |                           (tools)         (playbook)    (rules text, or LLM text
+   +--no alerts--> quiet_report --> END                       checked against the tool numbers)
+```
+
+- **Tools**: reject rate by machine, shift, coil and machine × shift; top offenders (two-proportion z-test against the rest of the line, per group and per defect class); sensor-versus-defect effect sizes; sensor drift (trend after removing shift effects, so the normal night-versus-day difference is not flagged); circularity KPIs; a read-only SQL tool (one SELECT, read-only connection, row cap).
+- **Rules mode** (default, no key): the report and the Q&A answers are templated text from the same tool outputs; every figure comes from tools. Q&A maps keywords (why, recover, drift, coil, machine, shift) to tools and is labelled "rules mode".
+- **LLM mode** (optional): set `OPENAI_API_KEY` in `.env` (see `.env.example`). Default model `gpt-5.6-luna`, override with `LLM_MODEL` (model ids change). The model writes the report and answers questions with a tool-calling agent; any number it states that cannot be traced to tool output makes the report fall back to the rules text, with a note. `python -m lidinspect.agent llm-check` tests your setup with one tiny call. With a key, evidence derived from the database (simulated data here) is sent to OpenAI.
+- Thresholds and the corrective-action playbook (generic, hand-written) are in `config/agent.yaml`.
+
+## Local development (without Docker)
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
 ```
 
-## Generate synthetic lids
+```bash
+python -m lidinspect.generator --out data/samples                  # 15 labelled synthetic lids + labels.json
+python -m lidinspect.quality --dir data/samples                    # inspect a folder (table); add a file path and --json for one lid
+python -m lidinspect.pipeline --dir data/samples                   # inspect + store + print circularity KPIs
+python -m lidinspect.simulator --lids 1500 --seed 42 --span-hours 72   # demo database (data/lidinspect.db)
+streamlit run src/lidinspect/dashboard.py                          # http://localhost:8501
+python -m lidinspect.agent report                                  # shift report (see also: ask, alerts, llm-check)
+pytest                                                             # 57 pass offline, no API key needed; +1 broker test runs when Mosquitto is up
+```
+
+With an MQTT broker (for example `mosquitto -c docker/mosquitto.conf`; host and port from `MQTT_HOST` / `MQTT_PORT`):
 
 ```bash
-python -m lidinspect.generator --out data/samples
+python -m lidinspect.subscriber --alert-every 100                  # terminal 1: MQTT -> SQLite, prints alerts
+python -m lidinspect.simulator --lids 500 --mqtt --speed 600       # terminal 2: publish lids
 ```
 
-Writes labeled PNGs plus `labels.json` (ground-truth dimensions in mm) to `data/samples/`.
+The database path comes from `LIDINSPECT_DB` (default `data/lidinspect.db`, git-ignored).
 
-## Inspect lids (quality engine)
-
-```bash
-python -m lidinspect.quality data/samples/lid_11_dent.png --json   # one image, JSON result
-python -m lidinspect.quality --dir data/samples                    # table for a folder
-```
-
-Pipeline: Otsu threshold, outer contour, `fitEllipse` on the convex hull, mm conversion,
-then rules against `config/spec.yaml`:
-
-| Defect | Rule |
-|---|---|
-| oversize | mean diameter outside nominal +/- tolerance |
-| oval | major - minor axis > ovality tolerance |
-| dent | contour sits inside the fitted ellipse by more than the dent tolerance |
-| scratch | many thin bright pixels (vs. local median) on the central panel |
-
-Calibration: the camera is fixed, so the scale is `imaging.pixels_per_mm` in the spec. For another
-camera, `calibrate_from_reference(img, known_diameter_mm)` derives it from a disc of known size.
-
-Accuracy on the 15 synthetic samples: pass/fail and defect class 15/15 correct; diameter within
-0.20 mm (measured is ~0.1 mm high, from the synthetic edge rendering), ovality within 0.10 mm,
-area within 1%, dent depth within 0.10 mm. Limitations: good lids read ~0.08 mm "dent" (pixel
-quantisation) so the dent tolerance must stay well above that; scratch threshold is tuned on
-synthetic images, real photos will need retuning.
-
-## Circularity engine and storage
-
-```bash
-python -m lidinspect.pipeline --dir data/samples    # inspect, store in data/lidinspect.db, print KPIs
-```
-
-Each lid is inspected, stored in SQLite (`inspections`), and if rejected a traceable
-`waste_records` row is added (lid uid, lot, machine, shift, defect class, mass, route, CO2e).
-KPIs can be grouped by machine, shift, defect, lot, hour or day (`storage.kpis(db, spec, "machine")`).
-
-Formulas:
-
-- mass (kg) = area (mm2) x thickness (mm) / 1000 x density (g/cm3) / 1000
-- kg_recovered = kg_rejected x collection_rate; kg_recycled = kg_recovered x remelt_yield
-- recovery_rate = kg_recovered / kg_rejected; reject_rate = rejected lids / inspected lids
-- CO2e wasted = kg_rejected x EF_primary; CO2e avoided = kg_recycled x (EF_primary - EF_secondary)
-- avoided waste (MODELLED) = kg_rejected x early_detection_share
-
-Assumptions (all in `config/spec.yaml`, none are Nestle data):
-
-| Parameter | Value | Meaning |
-|---|---|---|
-| thickness | 0.21 mm | aluminium sheet |
-| density | 2.70 g/cm3 | aluminium |
-| collection_rate | 0.98 | rejected metal that is segregated and collected |
-| remelt_yield | 0.95 | collected metal that returns after remelting |
-| EF primary | 16.7 kg CO2e/kg | primary aluminium, typical global average |
-| EF secondary | 0.84 kg CO2e/kg | recycled aluminium, ~5% of primary |
-| early_detection_share | 0.30 | modelled share of rejects preventable by acting early |
-| routes | oversize/oval: remelt; dent/scratch: rework_candidate | label only, same KPI treatment |
-
-Limitations: mass uses the flat disc area (real blank is larger); the avoided-waste figure is a
-model, not a measurement; the sample metadata (lot/machine/shift) is randomly simulated.
-
-## Line simulator + MQTT
-
-> **All sensor data is simulated.** The lids are synthetic images and the causal links below are
-> planted on purpose so root causes can be discovered. Nothing here is real plant data.
+## Project structure
 
 ```
- simulator --(JSON event per lid, MQTT)--> Mosquitto --> subscriber --> SQLite
-  (sensors + synthetic image               nestle/line/<machine>/     inspections, sensor_readings,
-   + real quality inspection)              inspection                 waste_records (circularity)
-        \______ --no-mqtt: same ingest function called in-process ______/
+config/        spec.yaml (lid spec, tolerances, circularity assumptions), simulator.yaml (causal scenarios), agent.yaml
+src/lidinspect/
+  generator.py     synthetic lids with ground truth        quality.py     measurement + defect rules
+  circularity.py   mass, routes, KPIs, CO2e                storage.py     SQLite schema (WAL), KPI queries
+  simulator.py     causal line simulator                   mqtt_io.py     MQTT publish/subscribe + ingest
+  subscriber.py    MQTT -> SQLite service                  pipeline.py    inspect + store CLI
+  analytics.py     DataFrame helpers for the dashboard     dashboard.py   Streamlit app (4 tabs)
+  agent/           tools, rules, LLM layer, LangGraph workflow, CLI
+data/samples/  15 generated lids + labels.json             data/demo/     committed demo database (simulated)
+docker/        mosquitto.conf                              docs/          screenshots and a sample agent report
+tests/         58 tests (1 needs a broker) (generator, quality, circularity, simulator, dashboard, agent)
+Dockerfile, docker-compose.yml
 ```
 
-Each event holds metadata (lot, machine, shift, coil batch, timestamp), the sensor readings
-(die temperature, press force, vibration, line speed) and the inspection result
-(`Result.to_dict()`). The measurement is real pipeline output on the rendered lid; the defect
-class was sampled from the conditions, so ground truth is also kept in `simulated.true_defect`
-(not stored in the DB).
+## Limitations and what a real pilot needs
 
-Run without a broker (writes straight to `data/lidinspect.db`):
+What this POC is not:
+- **Synthetic data only.** Images, line sensors and causal links are simulated. The root causes the agent finds were planted by the simulator; this shows the method works, not that these causes exist in a real plant.
+- **Assumed numbers.** Specification, tolerances, thickness, collection and remelt rates and emission factors are placeholders, not Nestlé data. The avoided-waste figure is a model with one assumption.
+- **One lid type**, flat-disc mass (the real blank is larger), fixed camera scale, and uploaded photos must match that scale.
+- **Simple statistics** (z-tests, a linear trend); overlapping groups (for example "night" and "M2 night") are listed as secondary; confidence levels are heuristic.
+- **LLM path:** the OpenAI integration is tested offline with fake models and by building the agent with the real client class; no real provider call has been made in this repository, so run `python -m lidinspect.agent llm-check` once with your key.
+- **Demo-grade deployment:** SQLite, anonymous MQTT, no authentication or TLS. Do not expose it publicly.
 
-```bash
-python -m lidinspect.simulator --lids 1500 --seed 42 --span-hours 72   # demo dataset (~12 min)
-python -m lidinspect.simulator --lids 100 --seed 1                      # quick run
-```
+What a pilot on a real line would need:
+1. Real cameras, lighting and optics with a proper calibration target and a measurement-system study (gauge R&R) against a reference gauge.
+2. The real drawing specification and tolerances for each lid and bottom type, and labelled images of real defects (then a learned detector for visual defects can be added next to the dimensional measurement).
+3. Integration with the line: PLC or OPC UA for sensor data, a reject gate, and MES/traceability identifiers instead of simulated ones.
+4. Sampling plan and statistical validation (representative sampling per lot, false-reject and false-accept rates, SPC rules agreed with quality engineers).
+5. Measured scrap, recovery and energy data to replace the circularity assumptions, and security, availability and data-governance review.
 
-Run with a broker (install one with `sudo apt install mosquitto`, or run
-`mosquitto -c docker/mosquitto.conf`; host/port from `MQTT_HOST` / `MQTT_PORT`, default localhost:1883):
+## Next steps
 
-```bash
-python -m lidinspect.subscriber                       # terminal 1
-python -m lidinspect.simulator --lids 500 --mqtt --speed 600   # terminal 2 (600x real time)
-```
+- Pilot on one line with real images and specs; compare the vision measurement with the lab gauge.
+- Add a defect detector (anomaly detection or YOLO) once labelled data exists.
+- Replace the simulator with real sensor feeds; move storage to a time-series or relational server.
+- Closed loop: let the agent propose setpoint changes that an engineer approves.
 
-Planted causal relationships (`config/simulator.yaml`, probability = base + slope x excess over threshold):
+## Licence
 
-| Condition | Sensor effect | Defect effect |
-|---|---|---|
-| M2 on night shift | die temperature +9 degC, vibration +1.0 mm/s | more oval (die temp > 76) and dent (vibration > 2.5) |
-| coil COIL-B7 loaded | none | scratch probability 0.12 |
-| M3 after sim hour 24 | press force creeps up 0.25 kN/hour | oversize rises once force > 190 kN (sensor trend comes first) |
-
-## Dashboard (Streamlit)
-
-```bash
-python -m lidinspect.simulator --lids 1500 --seed 42 --span-hours 72   # demo data (~12 min), once
-streamlit run src/lidinspect/dashboard.py
-```
-
-The DB path comes from `LIDINSPECT_DB` (default `data/lidinspect.db`). With no data the app shows the
-command above instead of failing. Sidebar filters (date range, machine, shift) apply to the Quality and
-Circularity tabs. Spec/emission values are assumptions and all line/sensor data is simulated; the page says so.
-
-| Tab | What it shows |
-|---|---|
-| Inspect a lid | Upload images, pick a sample or generate a synthetic lid by defect type. Annotated overlay (detected contour, fitted ellipse, measured mm), PASS/FAIL badge with defect class, measured-vs-spec table, and the circularity output beside it (mass, route, CO2e, traceability record). "Save to database" makes it appear in the other tabs. |
-| Quality | Reject rate, defect mix, machine x shift heatmap (M2-night stands out), defects by coil lot and machine, reject-rate trend, sensor trends per machine with a healthy band and alert threshold (die temperature, press force incl. the M3 drift, vibration, line speed), diameter control chart (mean +/- 3 sigma, spec limits). |
-| Circularity | kg inspected / rejected / recovered / recycled, recovery rate, CO2e of waste and avoided, MODELLED avoidable waste, metal-flow Sankey, rejected kg by defect, route, machine and shift, filterable traceability table with CSV download. |
-
-![Inspect a lid](docs/dashboard-inspect.png)
-![Quality](docs/dashboard-quality.png)
-![Circularity](docs/dashboard-circularity.png)
-
-Limitations: uploaded images are assumed to use the fixed camera scale and the same lid type; the
-dashboard reads the SQLite file directly (no API yet); no authentication, so do not expose it publicly.
-
-## AI agent (LangGraph + LangChain, optional LLM)
-
-An agent that watches the data, finds likely root causes and writes a shift report for the production head.
-It works **without any API key** (rules mode); an LLM is optional.
-
-```
- detect --alerts or --force--> investigate --> recommend --> report --> END
-   |                            (tools)         (playbook)    (rules text, or LLM text
-   +--no alerts--> quiet_report --> END                        checked against the tool numbers)
-```
-
-- **Tools** (`src/lidinspect/agent/tools.py`, plain deterministic functions, also exposed as LangChain tools):
-  reject rate by machine/shift/coil/machine x shift, top offenders (two-proportion z-test against the rest of
-  the line, per group and per defect class), sensor-vs-defect effect sizes, sensor drift (trend after removing
-  shift effects), circularity KPIs, and a read-only SQL tool (one SELECT, read-only connection, row cap).
-- **Rules mode**: the report and the Q&A answers are templated text from the same tool outputs; Q&A maps keywords
-  (why / recover / drift / coil / machine / shift) to tools and is labelled "rules mode".
-- **LLM mode** (OpenAI via `langchain-openai`): put `OPENAI_API_KEY=...` in a local `.env` file (copy
-  `.env.example`; `.env` is git-ignored) or export it. The default model is `gpt-5.6-luna` (cheap, supports tool
-  calling); change it with `LLM_MODEL=...` (model ids change, so check OpenAI's model list if the default is
-  rejected). The model writes the report from the evidence JSON and answers questions with a tool-calling agent.
-  Any number in its text that cannot be traced to tool outputs makes the report fall back to rules mode (with a
-  note); Q&A answers get a warning. Prompts live in `src/lidinspect/agent/prompts.py`. Check your setup with
-  `python -m lidinspect.agent llm-check` (one tiny call; prints only the reply or the error, never the key).
-  **With a key, evidence derived from the database (simulated data here) is sent to OpenAI.** For Docker, pass the
-  same variable to the containers (`env_file: .env` or `OPENAI_API_KEY` in the compose file), never bake it into an image.
-- Thresholds and the corrective-action playbook are in `config/agent.yaml` (hand-written, generic).
-
-```bash
-python -m lidinspect.agent report                         # shift report (last 24 h of data)
-python -m lidinspect.agent report --machine M2 --shift night --out reports/m2_night.md
-python -m lidinspect.agent ask "why is M2 night rejecting so much?"
-python -m lidinspect.agent alerts                         # threshold check only, no LLM
-python -m lidinspect.agent llm-check                      # which provider/model, plus one test call
-python -m lidinspect.subscriber --alert-every 100         # print alerts while ingesting MQTT events
-```
-
-The dashboard has an **AI Agent** tab: mode banner (LLM vs rules), "Generate shift report" with markdown
-download, the list of tools called, and a chat box. A real rules-mode report generated from the demo
-database is in [docs/sample_shift_report.md](docs/sample_shift_report.md): it finds the planted M2-night
-oval/dent problem (die temperature and vibration up), the COIL-B7 scratches and the M3 press-force drift.
-
-Limitations: the window is counted back from the newest record (the data is simulated, not live); statistics are
-simple (z-tests, a linear trend) and groups overlap (e.g. "night" vs "M2 night"), so overlapping groups are
-listed as secondary; confidence levels are heuristic; the LLM path is covered by tests with fake models only
-(no real provider call has been made in this repo, so run `llm-check` once with your key).
-
-## Tests
-
-```bash
-pytest
-```
+Apache License 2.0, see [LICENSE](LICENSE).
