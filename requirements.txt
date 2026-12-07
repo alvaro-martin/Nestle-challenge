@@ -6,3 +6,7 @@ pytest
 pandas
 plotly
 streamlit
+langgraph
+langchain
+langchain-core
+langchain-anthropic
