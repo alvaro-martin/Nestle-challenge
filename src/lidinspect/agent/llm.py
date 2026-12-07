@@ -1,28 +1,56 @@
-"""Optional LLM provider, resolved lazily from the environment (never from code).
+"""Optional LLM provider (OpenAI by default), resolved lazily from the environment.
 
-ANTHROPIC_API_KEY -> Anthropic (default model claude-sonnet-5-5)
-OPENAI_API_KEY    -> OpenAI (needs LLM_MODEL and the langchain-openai package)
-LLM_PROVIDER / LLM_MODEL override the choice. No key or missing package -> None (rules mode).
+OPENAI_API_KEY  -> OpenAI via langchain-openai (the key is read from the environment, or from a local
+                   .env file if python-dotenv is installed; it is never printed or stored by this code)
+LLM_MODEL       -> model id (default below)
+LLM_PROVIDER    -> default "openai"; another LangChain provider works if its package is installed and
+                   LLM_MODEL is set (it must read its own key from the environment)
+No key or missing package -> None, and the agent runs in rules mode.
 """
 import os
 import re
+from pathlib import Path
 
-DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5"}
+DEFAULT_PROVIDER = "openai"
+# Cost-effective OpenAI model with tool calling. Model ids change; override with LLM_MODEL.
+DEFAULT_MODELS = {"openai": "gpt-5.6-luna"}
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _load_dotenv():
+    """Load .env from the project root into the process environment (no override). Optional."""
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(ROOT / ".env", override=False)
+    except ImportError:
+        pass
+
+
+def llm_settings(env=None) -> dict:
+    """Provider/model that would be used, and whether a key is present. Never exposes the key."""
+    if env is None:
+        _load_dotenv()
+        env = os.environ
+    provider = env.get("LLM_PROVIDER") or DEFAULT_PROVIDER
+    return {"provider": provider,
+            "model": env.get("LLM_MODEL") or DEFAULT_MODELS.get(provider),
+            "has_key": bool(env.get("OPENAI_API_KEY")) if provider == "openai" else None}
 
 
 def get_llm(env=None):
-    """Return a LangChain chat model, or None when no usable key/package is configured."""
+    """Return a LangChain chat model, or None when no usable key/package is configured.
+
+    Passing `env` (a dict) skips .env loading, which keeps tests independent of the real environment.
+    temperature is deliberately not set: reasoning-style OpenAI models reject non-default values.
+    """
+    cfg = llm_settings(env)
     env = os.environ if env is None else env
-    provider = env.get("LLM_PROVIDER") or (
-        "anthropic" if env.get("ANTHROPIC_API_KEY") else "openai" if env.get("OPENAI_API_KEY") else None)
-    if not provider:
+    if not cfg["model"] or (cfg["provider"] == "openai" and not cfg["has_key"]):
         return None
-    model = env.get("LLM_MODEL") or DEFAULT_MODELS.get(provider)
-    if not model:
-        return None
+    kwargs = {"api_key": env["OPENAI_API_KEY"]} if cfg["provider"] == "openai" else {}
     try:
         from langchain.chat_models import init_chat_model
-        return init_chat_model(model, model_provider=provider, temperature=0)
+        return init_chat_model(cfg["model"], model_provider=cfg["provider"], **kwargs)
     except Exception:  # missing package or key problem: fall back to rules mode
         return None
 

@@ -270,14 +270,16 @@ def tab_circularity(insp, waste):
 def tab_agent(path):
     from lidinspect.agent import graph
     from lidinspect.agent.context import Context
-    from lidinspect.agent.llm import get_llm
+    from lidinspect.agent.llm import get_llm, llm_settings
 
     llm = get_llm()
     if llm is None:
-        st.warning("**Rules mode**: no LLM key configured (set `ANTHROPIC_API_KEY`). Reports and answers are "
-                   "deterministic text built from the same tool outputs.")
+        st.warning("**Rules mode**: no LLM key configured (set `OPENAI_API_KEY` in the environment or a `.env` file). "
+                   "Reports and answers are deterministic text built from the same tool outputs.")
     else:
-        st.success("**LLM mode**: the model writes the text; every number is checked against tool outputs.")
+        cfg = llm_settings()
+        st.success(f"**LLM mode** ({cfg['provider']}: `{cfg['model']}`): the model writes the text; every number "
+                   "is checked against tool outputs, otherwise the rules text is shown.")
     ctx_args = dict(db_path=path)
     c1, c2, c3 = st.columns([1, 1, 2])
     machine = c1.selectbox("Report focus: machine", ["(all)"] + load_config()["machines"])

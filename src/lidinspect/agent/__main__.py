@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import graph, tools
+from . import graph, llm as llm_mod, tools
 from .context import Context
 
 
@@ -22,6 +22,7 @@ def main():
     a.add_argument("question")
     a.add_argument("--hours", type=float)
     sub.add_parser("alerts", help="print threshold alerts (no LLM)")
+    sub.add_parser("llm-check", help="show the LLM provider/model and make one tiny test call")
     args = ap.parse_args()
     ctx = Context(db_path=args.db, machine=getattr(args, "machine", None), shift=getattr(args, "shift", None),
                   hours=getattr(args, "hours", None))
@@ -37,6 +38,17 @@ def main():
         res = graph.ask(ctx, args.question, llm)
         print(res["answer"])
         print(f"\n[mode: {res['mode']}; tools called: {', '.join(t['tool'] for t in res['trace'])}]")
+    elif args.cmd == "llm-check":
+        cfg = llm_mod.llm_settings()
+        print(f"provider={cfg['provider']} model={cfg['model']} key_present={cfg['has_key']}")
+        model = llm_mod.get_llm()
+        if model is None:
+            print("No LLM configured: set OPENAI_API_KEY (environment or .env). The agent runs in rules mode.")
+            return
+        try:
+            print("reply:", llm_mod.text_of(model.invoke("Reply with the single word OK.").content).strip()[:80])
+        except Exception as e:  # report the error type and message only, never the key
+            print(f"LLM call failed: {type(e).__name__}: {str(e)[:300]}")
     else:
         print(json.dumps(tools.check_alerts(ctx), indent=2))
 
