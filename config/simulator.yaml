@@ -1,0 +1,39 @@
+# Line simulator configuration. ALL SENSOR DATA AND CAUSAL EFFECTS ARE SIMULATED.
+machines: [M1, M2, M3]
+shifts:                       # [start_hour, end_hour) local sim time; night wraps midnight
+  morning: [6, 14]
+  afternoon: [14, 22]
+  night: [22, 6]
+coil_batches:                 # coil lot -> relative weight of being loaded on a machine
+  COIL-A1: 0.375
+  COIL-A2: 0.375
+  COIL-B7: 0.25               # the "bad" coil, see scenarios.bad_coil
+coil_change_hours: 8          # a machine loads a new coil batch every N sim hours
+
+sensors:                      # healthy operating point: mean, sd (units in the key name)
+  die_temp_c: {mean: 72.0, sd: 2.0}
+  press_force_kn: {mean: 180.0, sd: 3.0}
+  vibration_mm_s: {mean: 2.0, sd: 0.25}
+  line_speed_cpm: {mean: 600.0, sd: 10.0}   # lids per minute
+
+# Defect probabilities per inspected lid. Base rate for each class, plus an increase that is a
+# FUNCTION OF THE SENSOR READING (so an analyst can find the cause in the sensors):
+#   p = base + slope * max(0, reading - threshold)
+base_defect_probs: {oversize: 0.008, oval: 0.008, dent: 0.008, scratch: 0.008}
+causal_rules:
+  oval:     {sensor: die_temp_c,     threshold: 76.0,  slope: 0.020}   # per degC over threshold
+  dent:     {sensor: vibration_mm_s, threshold: 2.5,   slope: 0.120}   # per mm/s over threshold
+  oversize: {sensor: press_force_kn, threshold: 190.0, slope: 0.030}   # per kN over threshold
+scratch_coil_prob: {COIL-B7: 0.12}   # scratch probability when this coil is loaded
+max_prob: 0.5
+
+scenarios:
+  hot_night_m2:               # M2 on night shift runs hot and vibrates -> more oval / dent
+    machine: M2
+    shift: night
+    die_temp_delta_c: 9.0
+    vibration_delta_mm_s: 1.0
+  drift_m3:                   # M3 press force creeps up -> sensor trend BEFORE oversize rises
+    machine: M3
+    start_hour: 24            # sim hours after start
+    press_force_kn_per_hour: 0.25
