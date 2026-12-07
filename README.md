@@ -4,7 +4,7 @@ POC for the Nestlé Brazil challenge: automated dimensional inspection of can li
 framed as sustainability. Prevent defects at the source, then quantify and recover the
 unavoidable metal waste.
 
-> Work in progress. Done: spec config, synthetic lid generator, quality engine.
+> Work in progress. Done: spec config, synthetic lid generator, quality engine, circularity engine + SQLite storage.
 
 ## Setup
 
@@ -46,6 +46,40 @@ Accuracy on the 15 synthetic samples: pass/fail and defect class 15/15 correct; 
 area within 1%, dent depth within 0.10 mm. Limitations: good lids read ~0.08 mm "dent" (pixel
 quantisation) so the dent tolerance must stay well above that; scratch threshold is tuned on
 synthetic images, real photos will need retuning.
+
+## Circularity engine and storage
+
+```bash
+python -m lidinspect.pipeline --dir data/samples    # inspect, store in data/lidinspect.db, print KPIs
+```
+
+Each lid is inspected, stored in SQLite (`inspections`), and if rejected a traceable
+`waste_records` row is added (lid uid, lot, machine, shift, defect class, mass, route, CO2e).
+KPIs can be grouped by machine, shift, defect, lot, hour or day (`storage.kpis(db, spec, "machine")`).
+
+Formulas:
+
+- mass (kg) = area (mm2) x thickness (mm) / 1000 x density (g/cm3) / 1000
+- kg_recovered = kg_rejected x collection_rate; kg_recycled = kg_recovered x remelt_yield
+- recovery_rate = kg_recovered / kg_rejected; reject_rate = rejected lids / inspected lids
+- CO2e wasted = kg_rejected x EF_primary; CO2e avoided = kg_recycled x (EF_primary - EF_secondary)
+- avoided waste (MODELLED) = kg_rejected x early_detection_share
+
+Assumptions (all in `config/spec.yaml`, none are Nestle data):
+
+| Parameter | Value | Meaning |
+|---|---|---|
+| thickness | 0.21 mm | aluminium sheet |
+| density | 2.70 g/cm3 | aluminium |
+| collection_rate | 0.98 | rejected metal that is segregated and collected |
+| remelt_yield | 0.95 | collected metal that returns after remelting |
+| EF primary | 16.7 kg CO2e/kg | primary aluminium, typical global average |
+| EF secondary | 0.84 kg CO2e/kg | recycled aluminium, ~5% of primary |
+| early_detection_share | 0.30 | modelled share of rejects preventable by acting early |
+| routes | oversize/oval: remelt; dent/scratch: rework_candidate | label only, same KPI treatment |
+
+Limitations: mass uses the flat disc area (real blank is larger); the avoided-waste figure is a
+model, not a measurement; the sample metadata (lot/machine/shift) is randomly simulated.
 
 ## Tests
 
