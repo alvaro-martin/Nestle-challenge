@@ -4,7 +4,7 @@ POC for the Nestlé Brazil challenge: automated dimensional inspection of can li
 framed as sustainability. Prevent defects at the source, then quantify and recover the
 unavoidable metal waste.
 
-> Work in progress. Done: spec config, synthetic lid generator, quality engine, circularity engine + SQLite storage, line simulator + MQTT.
+> Work in progress. Done: spec config, synthetic lid generator, quality engine, circularity engine + SQLite storage, line simulator + MQTT, Streamlit dashboard.
 
 ## Setup
 
@@ -121,6 +121,30 @@ Planted causal relationships (`config/simulator.yaml`, probability = base + slop
 | M2 on night shift | die temperature +9 degC, vibration +1.0 mm/s | more oval (die temp > 76) and dent (vibration > 2.5) |
 | coil COIL-B7 loaded | none | scratch probability 0.12 |
 | M3 after sim hour 24 | press force creeps up 0.25 kN/hour | oversize rises once force > 190 kN (sensor trend comes first) |
+
+## Dashboard (Streamlit)
+
+```bash
+python -m lidinspect.simulator --lids 1500 --seed 42 --span-hours 72   # demo data (~12 min), once
+streamlit run src/lidinspect/dashboard.py
+```
+
+The DB path comes from `LIDINSPECT_DB` (default `data/lidinspect.db`). With no data the app shows the
+command above instead of failing. Sidebar filters (date range, machine, shift) apply to the Quality and
+Circularity tabs. Spec/emission values are assumptions and all line/sensor data is simulated; the page says so.
+
+| Tab | What it shows |
+|---|---|
+| Inspect a lid | Upload images, pick a sample or generate a synthetic lid by defect type. Annotated overlay (detected contour, fitted ellipse, measured mm), PASS/FAIL badge with defect class, measured-vs-spec table, and the circularity output beside it (mass, route, CO2e, traceability record). "Save to database" makes it appear in the other tabs. |
+| Quality | Reject rate, defect mix, machine x shift heatmap (M2-night stands out), defects by coil lot and machine, reject-rate trend, sensor trends per machine with a healthy band and alert threshold (die temperature, press force incl. the M3 drift, vibration, line speed), diameter control chart (mean +/- 3 sigma, spec limits). |
+| Circularity | kg inspected / rejected / recovered / recycled, recovery rate, CO2e of waste and avoided, MODELLED avoidable waste, metal-flow Sankey, rejected kg by defect, route, machine and shift, filterable traceability table with CSV download. |
+
+![Inspect a lid](docs/dashboard-inspect.png)
+![Quality](docs/dashboard-quality.png)
+![Circularity](docs/dashboard-circularity.png)
+
+Limitations: uploaded images are assumed to use the fixed camera scale and the same lid type; the
+dashboard reads the SQLite file directly (no API yet); no authentication, so do not expose it publicly.
 
 ## Tests
 
