@@ -81,12 +81,18 @@ def _outer_contour(img):
     return max(cnts, key=cv2.contourArea)
 
 
+def locate(img):
+    """Outer contour and fitted ellipse ((cx, cy), (d1, d2), angle) of the lid, in pixels.
+
+    The ellipse is fitted on the convex hull so a local dent does not bias it.
+    """
+    c = _outer_contour(_gray(img))
+    return c, cv2.fitEllipse(cv2.convexHull(c))
+
+
 def measure(img, pixels_per_mm: float) -> Measurement:
     gray = _gray(img)
-    c = _outer_contour(gray)
-    # Fit on the convex hull so a local dent does not bias the ellipse.
-    hull = cv2.convexHull(c)
-    (ex, ey), (d1, d2), ang = cv2.fitEllipse(hull)
+    c, ((ex, ey), (d1, d2), ang) = locate(gray)
     major, minor = max(d1, d2) / pixels_per_mm, min(d1, d2) / pixels_per_mm
 
     # Dent depth: how far the real contour sits inside the fitted ellipse.
