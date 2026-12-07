@@ -1,0 +1,242 @@
+{
+  "lid_00_good.png": {
+    "label": "good",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      605.4791209711193,
+      598.777568795041
+    ],
+    "major_mm": 54.0574,
+    "minor_mm": 54.0574,
+    "angle_rad": 2.1908,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2295.061,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 54.0574
+  },
+  "lid_01_good.png": {
+    "label": "good",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      592.2991393696452,
+      594.5758262843146
+    ],
+    "major_mm": 54.0676,
+    "minor_mm": 54.0676,
+    "angle_rad": 1.5702,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2295.932,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 54.0676
+  },
+  "lid_02_good.png": {
+    "label": "good",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      604.6295704635882,
+      596.3961553166076
+    ],
+    "major_mm": 54.0288,
+    "minor_mm": 54.0288,
+    "angle_rad": 1.6935,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2292.636,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 54.0288
+  },
+  "lid_03_good.png": {
+    "label": "good",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      598.0813818059228,
+      604.939465956647
+    ],
+    "major_mm": 53.9442,
+    "minor_mm": 53.9442,
+    "angle_rad": 2.1441,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2285.459,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 53.9442
+  },
+  "lid_04_good.png": {
+    "label": "good",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      607.7534880900845,
+      593.5334198890206
+    ],
+    "major_mm": 54.0043,
+    "minor_mm": 54.0043,
+    "angle_rad": 0.2893,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2290.558,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 54.0043
+  },
+  "lid_05_oversize.png": {
+    "label": "oversize",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      604.1036215872199,
+      603.2176073424872
+    ],
+    "major_mm": 53.2945,
+    "minor_mm": 53.2945,
+    "angle_rad": 3.1012,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2230.742,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 53.2945
+  },
+  "lid_06_oversize.png": {
+    "label": "oversize",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      600.7021235311914,
+      608.8916289900593
+    ],
+    "major_mm": 53.1742,
+    "minor_mm": 53.1742,
+    "angle_rad": 2.9379,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2220.681,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 53.1742
+  },
+  "lid_07_oversize.png": {
+    "label": "oversize",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      596.5199737842687,
+      605.1622569532276
+    ],
+    "major_mm": 53.3039,
+    "minor_mm": 53.3039,
+    "angle_rad": 1.6895,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2231.528,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 53.3039
+  },
+  "lid_08_oval.png": {
+    "label": "oval",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      590.1584373475438,
+      609.4923675356075
+    ],
+    "major_mm": 54.3638,
+    "minor_mm": 53.6129,
+    "angle_rad": 3.0513,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2289.092,
+    "ovality_mm": 0.7509,
+    "mean_diameter_mm": 53.9883
+  },
+  "lid_09_oval.png": {
+    "label": "oval",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      591.6181937505543,
+      598.6160571662355
+    ],
+    "major_mm": 54.3889,
+    "minor_mm": 53.8075,
+    "angle_rad": 1.9151,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2298.463,
+    "ovality_mm": 0.5815,
+    "mean_diameter_mm": 54.0982
+  },
+  "lid_10_oval.png": {
+    "label": "oval",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      601.20581831247,
+      607.7905735870108
+    ],
+    "major_mm": 54.2223,
+    "minor_mm": 53.4359,
+    "angle_rad": 3.1247,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 0,
+    "area_mm2": 2275.595,
+    "ovality_mm": 0.7864,
+    "mean_diameter_mm": 53.8291
+  },
+  "lid_11_dent.png": {
+    "label": "dent",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      602.6274957796114,
+      608.7606621455109
+    ],
+    "major_mm": 53.9952,
+    "minor_mm": 53.9952,
+    "angle_rad": 1.413,
+    "dent_depth_mm": 0.6203,
+    "n_scratches": 0,
+    "area_mm2": 2286.248,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 53.9952
+  },
+  "lid_12_dent.png": {
+    "label": "dent",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      593.8752162956923,
+      607.0209415039426
+    ],
+    "major_mm": 54.0716,
+    "minor_mm": 54.0716,
+    "angle_rad": 3.0448,
+    "dent_depth_mm": 0.6365,
+    "n_scratches": 0,
+    "area_mm2": 2292.635,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 54.0716
+  },
+  "lid_13_scratch.png": {
+    "label": "scratch",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      592.0264559806618,
+      602.062130501498
+    ],
+    "major_mm": 53.9627,
+    "minor_mm": 53.9627,
+    "angle_rad": 0.3343,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 4,
+    "area_mm2": 2287.03,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 53.9627
+  },
+  "lid_14_scratch.png": {
+    "label": "scratch",
+    "pixels_per_mm": 16.0,
+    "center_px": [
+      595.6401755767149,
+      597.1430678098322
+    ],
+    "major_mm": 53.958,
+    "minor_mm": 53.958,
+    "angle_rad": 2.2461,
+    "dent_depth_mm": 0.0,
+    "n_scratches": 2,
+    "area_mm2": 2286.63,
+    "ovality_mm": 0.0,
+    "mean_diameter_mm": 53.958
+  }
+}
