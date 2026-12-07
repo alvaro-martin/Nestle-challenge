@@ -4,7 +4,7 @@ POC for the Nestlé Brazil challenge: automated dimensional inspection of can li
 framed as sustainability. Prevent defects at the source, then quantify and recover the
 unavoidable metal waste.
 
-> Work in progress. Done: spec config, synthetic lid generator, quality engine, circularity engine + SQLite storage.
+> Work in progress. Done: spec config, synthetic lid generator, quality engine, circularity engine + SQLite storage, line simulator + MQTT.
 
 ## Setup
 
@@ -80,6 +80,47 @@ Assumptions (all in `config/spec.yaml`, none are Nestle data):
 
 Limitations: mass uses the flat disc area (real blank is larger); the avoided-waste figure is a
 model, not a measurement; the sample metadata (lot/machine/shift) is randomly simulated.
+
+## Line simulator + MQTT
+
+> **All sensor data is simulated.** The lids are synthetic images and the causal links below are
+> planted on purpose so root causes can be discovered. Nothing here is real plant data.
+
+```
+ simulator --(JSON event per lid, MQTT)--> Mosquitto --> subscriber --> SQLite
+  (sensors + synthetic image               nestle/line/<machine>/     inspections, sensor_readings,
+   + real quality inspection)              inspection                 waste_records (circularity)
+        \______ --no-mqtt: same ingest function called in-process ______/
+```
+
+Each event holds metadata (lot, machine, shift, coil batch, timestamp), the sensor readings
+(die temperature, press force, vibration, line speed) and the inspection result
+(`Result.to_dict()`). The measurement is real pipeline output on the rendered lid; the defect
+class was sampled from the conditions, so ground truth is also kept in `simulated.true_defect`
+(not stored in the DB).
+
+Run without a broker (writes straight to `data/lidinspect.db`):
+
+```bash
+python -m lidinspect.simulator --lids 1500 --seed 42 --span-hours 72   # demo dataset (~12 min)
+python -m lidinspect.simulator --lids 100 --seed 1                      # quick run
+```
+
+Run with a broker (install one with `sudo apt install mosquitto`, or run
+`mosquitto -c docker/mosquitto.conf`; host/port from `MQTT_HOST` / `MQTT_PORT`, default localhost:1883):
+
+```bash
+python -m lidinspect.subscriber                       # terminal 1
+python -m lidinspect.simulator --lids 500 --mqtt --speed 600   # terminal 2 (600x real time)
+```
+
+Planted causal relationships (`config/simulator.yaml`, probability = base + slope x excess over threshold):
+
+| Condition | Sensor effect | Defect effect |
+|---|---|---|
+| M2 on night shift | die temperature +9 degC, vibration +1.0 mm/s | more oval (die temp > 76) and dent (vibration > 2.5) |
+| coil COIL-B7 loaded | none | scratch probability 0.12 |
+| M3 after sim hour 24 | press force creeps up 0.25 kN/hour | oversize rises once force > 190 kN (sensor trend comes first) |
 
 ## Tests
 
