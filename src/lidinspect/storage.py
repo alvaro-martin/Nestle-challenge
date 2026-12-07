@@ -58,6 +58,10 @@ def connect(path=None) -> sqlite3.Connection:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
+    if path != ":memory:":
+        # WAL: far cheaper commits and readers (dashboard) do not block the writer (subscriber)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
     db.executescript(SCHEMA)
     _migrate(db)
     return db
