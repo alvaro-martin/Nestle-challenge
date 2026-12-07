@@ -267,6 +267,52 @@ def tab_circularity(insp, waste):
     st.download_button("Download CSV", w.to_csv(index=False), "waste_records.csv", "text/csv")
 
 
+def tab_agent(path):
+    from lidinspect.agent import graph
+    from lidinspect.agent.context import Context
+    from lidinspect.agent.llm import get_llm
+
+    llm = get_llm()
+    if llm is None:
+        st.warning("**Rules mode**: no LLM key configured (set `ANTHROPIC_API_KEY`). Reports and answers are "
+                   "deterministic text built from the same tool outputs.")
+    else:
+        st.success("**LLM mode**: the model writes the text; every number is checked against tool outputs.")
+    ctx_args = dict(db_path=path)
+    c1, c2, c3 = st.columns([1, 1, 2])
+    machine = c1.selectbox("Report focus: machine", ["(all)"] + load_config()["machines"])
+    shift = c2.selectbox("Report focus: shift", ["(all)"] + list(load_config()["shifts"]))
+    if c3.button("📝 Generate shift report"):
+        ctx = Context(machine=None if machine == "(all)" else machine,
+                      shift=None if shift == "(all)" else shift, **ctx_args)
+        with st.spinner("Detect → investigate → recommend → report"):
+            st.session_state["report"] = graph.run_report(ctx, llm if llm is not None else None, force=True)
+    rep = st.session_state.get("report")
+    if rep:
+        st.caption(f"Mode: {rep['mode']}" + (f" · {rep['note']}" if rep["note"] else ""))
+        st.markdown(rep["report"])
+        st.download_button("Download report (markdown)", rep["report"], "shift_report.md", "text/markdown")
+        with st.expander("Tools called (transparency)"):
+            st.dataframe(pd.DataFrame([{"tool": t["tool"], "args": str(t["args"]), "result": t["result"]}
+                                       for t in rep["trace"]]), hide_index=True, width="stretch")
+    st.markdown("#### Ask the agent")
+    st.caption("Try: *Why is M2 night rejecting so much?* · *How much aluminium did we recover?* · "
+               "*Is any sensor drifting?*")
+    hist = st.session_state.setdefault("chat", [])
+    for m in hist:
+        with st.chat_message(m["role"]):
+            st.markdown(m["content"])
+            if m.get("tools"):
+                st.caption("Tools called: " + ", ".join(m["tools"]) + f" · mode: {m['mode']}")
+    q = st.chat_input("Ask about quality, root causes, sensors or circularity")
+    if q:
+        hist.append({"role": "user", "content": q})
+        res = graph.ask(Context(**ctx_args), q, llm if llm is not None else None)
+        hist.append({"role": "assistant", "content": res["answer"], "mode": res["mode"],
+                     "tools": [t["tool"] for t in graph.unique_trace(res["trace"])]})
+        st.rerun()
+
+
 def main():
     st.title("♻️ Smart Circular Quality Inspection")
     st.caption("Prevent defects first, then quantify and recover the unavoidable metal waste. "
@@ -290,9 +336,14 @@ def main():
             fw = analytics.apply_filters(waste, start, end, machines, shifts)
         st.caption(f"DB: `{path}`")
 
-    t1, t2, t3 = st.tabs(["Inspect a lid", "Quality", "Circularity"])
+    t1, t2, t3, t4 = st.tabs(["Inspect a lid", "Quality", "Circularity", "AI Agent"])
     with t1:
         tab_inspect()
+    with t4:
+        if has_data:
+            tab_agent(path)
+        else:
+            st.info("No data yet. Fill the database first (see the Quality tab for the command).")
     for tab, fn in ((t2, "q"), (t3, "c")):
         with tab:
             if not has_data:
