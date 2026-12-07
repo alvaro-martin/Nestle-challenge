@@ -1,0 +1,14 @@
+.git
+.venv
+.env
+.claude
+.agents
+__pycache__
+*.pyc
+.pytest_cache
+data/*.db
+data/*.db-wal
+data/*.db-shm
+docs
+tests
+openspec

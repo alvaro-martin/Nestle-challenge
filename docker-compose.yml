@@ -1,0 +1,73 @@
+# Smart Circular Quality Inspection: one-command demo.
+#   docker compose up --build            -> dashboard on http://localhost:8502 (seeded demo data, rules-mode agent)
+#   docker compose --profile live up     -> also streams new simulated lids through MQTT
+# Optional LLM: put OPENAI_API_KEY=... in a .env file next to this file (compose reads it); not required.
+name: lidinspect
+
+x-app: &app
+  build: .
+  image: lidinspect:latest
+  environment: &env
+    LIDINSPECT_DB: /data/lidinspect.db
+    MQTT_HOST: mosquitto
+    MQTT_PORT: "1883"
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-}
+    LLM_PROVIDER: ${LLM_PROVIDER:-}
+  volumes:
+    - lidata:/data
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "${MQTT_HOST_PORT:-1883}:1883"
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -t '$$SYS/#' -C 1 -W 3 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # One-shot: copy the committed demo database into the shared volume the first time only.
+  seed:
+    <<: *app
+    command: ["sh", "-c", "[ -f /data/lidinspect.db ] && echo 'database already present, keeping it' || (cp /app/data/demo/lidinspect_demo.db /data/lidinspect.db && echo 'demo database seeded')"]
+    restart: "no"
+
+  subscriber:
+    <<: *app
+    command: ["python", "-m", "lidinspect.subscriber", "--alert-every", "100"]
+    depends_on:
+      mosquitto: {condition: service_healthy}
+      seed: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  dashboard:
+    <<: *app
+    ports:
+      - "${DASHBOARD_PORT:-8502}:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  # Optional live stream: new lids are rendered, inspected and published over MQTT to the subscriber.
+  simulator:
+    <<: *app
+    profiles: ["live"]
+    command: ["sh", "-c", "python -m lidinspect.simulator --lids ${LIDS:-300} --seed ${SEED:-7} --span-hours ${SPAN_HOURS:-6} --speed ${SPEED:-0} --mqtt"]
+    depends_on:
+      mosquitto: {condition: service_healthy}
+      subscriber: {condition: service_started}
+    restart: "no"
+
+volumes:
+  lidata:
