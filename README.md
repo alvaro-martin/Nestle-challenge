@@ -4,7 +4,7 @@ POC for the Nestlé Brazil challenge: automated dimensional inspection of can li
 framed as sustainability. Prevent defects at the source, then quantify and recover the
 unavoidable metal waste.
 
-> Work in progress. Done: spec config, synthetic lid generator, quality engine, circularity engine + SQLite storage, line simulator + MQTT, Streamlit dashboard.
+> Work in progress. Done: spec config, synthetic lid generator, quality engine, circularity engine + SQLite storage, line simulator + MQTT, Streamlit dashboard, AI agent.
 
 ## Setup
 
@@ -145,6 +145,49 @@ Circularity tabs. Spec/emission values are assumptions and all line/sensor data 
 
 Limitations: uploaded images are assumed to use the fixed camera scale and the same lid type; the
 dashboard reads the SQLite file directly (no API yet); no authentication, so do not expose it publicly.
+
+## AI agent (LangGraph + LangChain, optional LLM)
+
+An agent that watches the data, finds likely root causes and writes a shift report for the production head.
+It works **without any API key** (rules mode); an LLM is optional.
+
+```
+ detect --alerts or --force--> investigate --> recommend --> report --> END
+   |                            (tools)         (playbook)    (rules text, or LLM text
+   +--no alerts--> quiet_report --> END                        checked against the tool numbers)
+```
+
+- **Tools** (`src/lidinspect/agent/tools.py`, plain deterministic functions, also exposed as LangChain tools):
+  reject rate by machine/shift/coil/machine x shift, top offenders (two-proportion z-test against the rest of
+  the line, per group and per defect class), sensor-vs-defect effect sizes, sensor drift (trend after removing
+  shift effects), circularity KPIs, and a read-only SQL tool (one SELECT, read-only connection, row cap).
+- **Rules mode**: the report and the Q&A answers are templated text from the same tool outputs; Q&A maps keywords
+  (why / recover / drift / coil / machine / shift) to tools and is labelled "rules mode".
+- **LLM mode**: set `ANTHROPIC_API_KEY` (see `.env.example`; default model `claude-sonnet-5-5`, override with
+  `LLM_MODEL`; OpenAI needs `LLM_PROVIDER=openai`, `LLM_MODEL` and `langchain-openai`). The model writes the report
+  from the evidence JSON and answers questions with a tool-calling agent. Any number in its text that cannot be
+  traced to tool outputs makes the report fall back to rules mode (with a note); Q&A answers get a warning.
+  Prompts live in `src/lidinspect/agent/prompts.py`. **With a key, evidence derived from the database (simulated
+  data here) is sent to the LLM provider.**
+- Thresholds and the corrective-action playbook are in `config/agent.yaml` (hand-written, generic).
+
+```bash
+python -m lidinspect.agent report                         # shift report (last 24 h of data)
+python -m lidinspect.agent report --machine M2 --shift night --out reports/m2_night.md
+python -m lidinspect.agent ask "why is M2 night rejecting so much?"
+python -m lidinspect.agent alerts                         # threshold check only, no LLM
+python -m lidinspect.subscriber --alert-every 100         # print alerts while ingesting MQTT events
+```
+
+The dashboard has an **AI Agent** tab: mode banner (LLM vs rules), "Generate shift report" with markdown
+download, the list of tools called, and a chat box. A real rules-mode report generated from the demo
+database is in [docs/sample_shift_report.md](docs/sample_shift_report.md): it finds the planted M2-night
+oval/dent problem (die temperature and vibration up), the COIL-B7 scratches and the M3 press-force drift.
+
+Limitations: the window is counted back from the newest record (the data is simulated, not live); statistics are
+simple (z-tests, a linear trend) and groups overlap (e.g. "night" vs "M2 night"), so overlapping groups are
+listed as secondary; confidence levels are heuristic; the LLM path is covered by tests with fake models only
+(no real provider call has been made in this repo).
 
 ## Tests
 
