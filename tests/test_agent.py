@@ -1,0 +1,183 @@
+import copy
+import json
+import sqlite3
+
+import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from streamlit.testing.v1 import AppTest
+from pathlib import Path
+
+from lidinspect.agent import graph, rules, tools as T
+from lidinspect.agent.context import Context, load_agent_config
+from lidinspect.agent.llm import get_llm, unverified_numbers
+
+
+@pytest.fixture
+def ctx(demo_db):
+    return Context(db_path=demo_db)
+
+
+# ---- tools: the planted effects must be found ----------------------------------------------
+
+def test_m2_night_is_top_offender_with_oval(ctx):
+    top = T.top_offenders(ctx)[0]
+    assert top["group"] == "M2 night" and top["driver_defect"] in ("oval", "dent") and top["z"] > 5
+    assert top["basis"] in ("reject rate", "oval rate")
+
+
+def test_bad_coil_found_as_scratch_offender(ctx):
+    coil = [o for o in T.top_offenders(ctx, hours=72) if o["dimension"] == "coil"]
+    assert coil and coil[0]["group"] == "COIL-B7" and coil[0]["basis"] == "scratch rate"
+
+
+def test_sensor_evidence_for_m2_night(ctx):
+    rows = {r["sensor"]: r for r in T.sensor_defect_correlation(ctx, "M2", "night")["sensors"]}
+    assert rows["die_temp_c"]["effect_d"] > 1.5 and rows["vibration_mm_s"]["effect_d"] > 1.5
+    assert rows["die_temp_c"]["mean_slice"] > rows["die_temp_c"]["mean_rest"] + 5
+
+
+def test_drift_flags_m3_press_force_not_m2_die_temp(ctx):
+    flagged = {(d["machine"], d["sensor"]) for d in T.sensor_drift(ctx) if d["flagged"]}
+    assert ("M3", "press_force_kn") in flagged
+    assert ("M2", "die_temp_c") not in flagged  # night/day difference is not drift
+
+
+def test_rate_by_matches_db(ctx, demo_db):
+    row = next(r for r in T.rate_by(ctx, "machine_shift") if r["group"] == "M2 night")
+    df, _, _ = ctx.window()
+    sub = df[(df["machine_id"] == "M2") & (df["shift"] == "night")]
+    assert row["n"] == len(sub) and row["rejected"] == int(sub["rejected"].sum())
+
+
+def test_circularity_kpis_consistent(ctx):
+    k = T.circularity_kpis(ctx)
+    assert k["kg_recycled"] == pytest.approx(k["kg_rejected"] * ctx.spec.collection_rate * ctx.spec.remelt_yield)
+
+
+def test_check_alerts(ctx):
+    msgs = " ".join(a["message"] for a in T.check_alerts(ctx))
+    assert "M2 night" in msgs and "M3 press_force_kn" in msgs
+
+
+# ---- SQL guard ----------------------------------------------------------------------------
+
+def test_sql_select_ok_and_row_limit(ctx):
+    r = T.run_sql(ctx, "SELECT machine_id, COUNT(*) n FROM inspections GROUP BY machine_id")
+    assert r["columns"] == ["machine_id", "n"] and len(r["rows"]) == 3
+    assert len(T.run_sql(ctx, "SELECT * FROM inspections", limit=5000)["rows"]) == ctx.cfg["sql_row_limit"]
+
+
+@pytest.mark.parametrize("q", ["DELETE FROM inspections", "DROP TABLE inspections",
+                               "SELECT 1; DELETE FROM inspections", "INSERT INTO inspections VALUES (1)",
+                               "PRAGMA table_info(inspections)", "UPDATE inspections SET passed=1"])
+def test_sql_rejects_non_select(ctx, demo_db, q):
+    with pytest.raises(ValueError):
+        T.run_sql(ctx, q)
+    n = sqlite3.connect(demo_db).execute("SELECT COUNT(*) FROM inspections").fetchone()[0]
+    assert n == 3000
+
+
+# ---- rules report ------------------------------------------------------------------------
+
+def test_rules_report_content_matches_db(ctx):
+    res = graph.run_report(ctx, llm=None)
+    text = res["report"]
+    assert res["mode"] == "rules" and "Mode: rules" in text
+    for needle in ("M2 night", "COIL-B7", "M3 press force", "die temperature", "simulated"):
+        assert needle in text
+    ln = res["evidence"]["line"]
+    df, _, _ = ctx.window()
+    assert ln["n"] == len(df) and ln["rejected"] == int(df["rejected"].sum())
+    assert f"{ln['n']} lids were inspected and {ln['rejected']} rejected" in text
+    assert [t["tool"] for t in res["trace"]][:1] and {"top_offenders", "sensor_drift"} <= {t["tool"] for t in res["trace"]}
+
+
+def test_every_report_number_traces_to_evidence(ctx):
+    res = graph.run_report(ctx, llm=None)
+    assert unverified_numbers(res["report"], {"e": res["evidence"], "r": res["recs"]}) == []
+
+
+def test_focus_section(demo_db):
+    c = Context(db_path=demo_db, machine="M2", shift="night")
+    assert "Focus: M2 night" in graph.run_report(c, llm=None)["report"]
+
+
+def test_quiet_path_when_no_alerts(demo_db):
+    cfg = copy.deepcopy(load_agent_config())
+    cfg.update(reject_rate_threshold=0.9, z_threshold=99, drift_t_threshold=999)
+    res = graph.run_report(Context(db_path=demo_db, cfg=cfg), llm=None, force=False)
+    assert not res["triggered"] and "No threshold was breached" in res["report"]
+
+
+def test_ask_rules_mode(ctx):
+    a = graph.ask(ctx, "why is M2 night rejecting so much?", llm=None)
+    assert a["mode"] == "rules" and "M2 night" in a["answer"] and "Rules mode" in a["answer"]
+    assert "recovered" in graph.ask(ctx, "how much aluminium did we recover?", llm=None)["answer"]
+    assert "drift" in graph.ask(ctx, "is any sensor drifting?", llm=None)["answer"].lower()
+
+
+# ---- LLM path with fake models (no network, no key) -------------------------------------------
+
+def fake(text):
+    return GenericFakeChatModel(messages=iter([AIMessage(content=text)]))
+
+
+def test_llm_report_accepted_when_numbers_verified(ctx):
+    res = graph.run_report(ctx, fake("# Shift report: Smart Circular Quality Inspection\n## 1. Summary\n"
+                                     "M2 night is the main problem; line data is simulated."))
+    assert res["mode"] == "llm" and "M2 night" in res["report"]
+
+
+def test_llm_report_rejected_when_numbers_invented(ctx):
+    res = graph.run_report(ctx, fake("# Report\nM2 night rejects 73.41% of lids and wasted 999.5 kg."))
+    assert res["mode"] == "rules" and "rejected" in res["note"] and "Mode: rules" in res["report"]
+
+
+def test_llm_failure_falls_back_to_rules(ctx):
+    class Boom(GenericFakeChatModel):
+        def invoke(self, *a, **k):
+            raise RuntimeError("network down")
+    res = graph.run_report(ctx, Boom(messages=iter([])))
+    assert res["mode"] == "rules" and "failed" in res["note"]
+
+
+def test_qa_llm_uses_tools_via_fake_tool_calling_model(ctx):
+    class ToolFake(GenericFakeChatModel):
+        def bind_tools(self, tools, **kw):
+            return self
+    llm = ToolFake(messages=iter([
+        AIMessage(content="", tool_calls=[{"name": "circularity_summary", "args": {}, "id": "c1"}]),
+        AIMessage(content="Recovery figures are in the tool output."),
+    ]))
+    a = graph.ask(ctx, "how much did we recover?", llm)
+    assert a["mode"] == "llm" and any(t["tool"] == "circularity_kpis" and t.get("output") for t in a["trace"])
+
+
+def test_unverified_numbers_helper():
+    ev = {"rate": 0.1823, "n": 44, "kg": 0.0419}
+    assert unverified_numbers("rate 18.2%, 44 lids, 41.9 g, 0.042 kg", ev) == []
+    assert unverified_numbers("rate 25.5%", ev) == ["25.5"]
+
+
+def test_get_llm_none_without_key():
+    assert get_llm({}) is None
+    assert get_llm({"OPENAI_API_KEY": "x"}) is None  # needs LLM_MODEL
+
+
+# ---- dashboard tab ----------------------------------------------------------------------------
+
+APP = str(Path(__file__).resolve().parents[1] / "src" / "lidinspect" / "dashboard.py")
+
+
+def test_dashboard_agent_tab_rules_mode(demo_db, monkeypatch):
+    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LLM_PROVIDER"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("LIDINSPECT_DB", demo_db)
+    at = AppTest.from_file(APP, default_timeout=120).run()
+    assert not at.exception and "AI Agent" in [t.label for t in at.tabs]
+    assert any("Rules mode" in w.value for w in at.warning)
+    next(b for b in at.button if "Generate" in b.label).click().run()
+    assert not at.exception and "M2 night" in at.session_state["report"]["report"]
+    at.chat_input[0].set_value("why is M2 night rejecting so much?").run()
+    assert not at.exception and at.session_state["chat"][-1]["mode"] == "rules"

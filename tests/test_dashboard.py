@@ -84,7 +84,7 @@ def test_app_renders_with_data(seeded_db, monkeypatch):
     monkeypatch.setenv("LIDINSPECT_DB", str(seeded_db))
     at = AppTest.from_file(APP, default_timeout=90).run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["Inspect a lid", "Quality", "Circularity"]
+    assert [t.label for t in at.tabs] == ["Inspect a lid", "Quality", "Circularity", "AI Agent"]
     labels = {m.label: m.value for m in at.metric}
     assert labels["Lids inspected"] == "24" and labels["kg rejected"] == "0.005"
 
