@@ -6,6 +6,7 @@ Broker host/port come from env MQTT_HOST / MQTT_PORT (default localhost:1883).
 """
 import json
 import os
+from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
@@ -81,6 +82,17 @@ def run_subscriber(db, spec, host=None, port=None, on_stored=None):
     h, p = broker_from_env()
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="lid-subscriber")
     count = {"n": 0}
+    # Readiness marker for container health checks: exists only while subscribed to the topic, so a
+    # publisher can wait for it (otherwise events sent before the subscription is active are lost).
+    ready = os.environ.get("SUBSCRIBER_READY_FILE")
+
+    def on_subscribe(c, userdata, mid, reason_codes, properties):
+        if ready:
+            Path(ready).touch()
+
+    def on_disconnect(c, userdata, flags, reason_code, properties):
+        if ready:
+            Path(ready).unlink(missing_ok=True)
 
     def on_connect(c, userdata, flags, reason_code, properties):
         c.subscribe(TOPIC_FILTER, qos=1)
@@ -95,5 +107,6 @@ def run_subscriber(db, spec, host=None, port=None, on_stored=None):
                 on_stored(count["n"])
 
     client.on_connect, client.on_message = on_connect, on_message
+    client.on_subscribe, client.on_disconnect = on_subscribe, on_disconnect
     client.connect(host or h, port or p)
     client.loop_forever()

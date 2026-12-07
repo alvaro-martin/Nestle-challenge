@@ -40,6 +40,14 @@ services:
   subscriber:
     <<: *app
     command: ["python", "-m", "lidinspect.subscriber", "--alert-every", "100"]
+    environment:
+      <<: *env
+      SUBSCRIBER_READY_FILE: /tmp/subscriber.ready   # exists only while subscribed (see healthcheck)
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/subscriber.ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
     depends_on:
       mosquitto: {condition: service_healthy}
       seed: {condition: service_completed_successfully}
@@ -66,7 +74,7 @@ services:
     command: ["sh", "-c", "python -m lidinspect.simulator --lids ${LIDS:-300} --seed ${SEED:-7} --span-hours ${SPAN_HOURS:-6} --speed ${SPEED:-0} --mqtt"]
     depends_on:
       mosquitto: {condition: service_healthy}
-      subscriber: {condition: service_started}
+      subscriber: {condition: service_healthy}   # subscribed, so no event is published into the void
     restart: "no"
 
 volumes:
