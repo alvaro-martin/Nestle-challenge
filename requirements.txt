@@ -3,3 +3,6 @@ opencv-python-headless
 paho-mqtt
 pyyaml
 pytest
+pandas
+plotly
+streamlit
