@@ -1,8 +1,9 @@
 """SQLite storage (stdlib): inspections + waste_records, with KPI queries.
 
-Default DB: data/lidinspect.db (gitignored).
+Default DB: env LIDINSPECT_DB, else data/lidinspect.db (gitignored).
 """
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,7 +54,7 @@ GROUPS = {"machine": "machine_id", "shift": "shift", "defect": "defect_class",
 
 
 def connect(path=None) -> sqlite3.Connection:
-    path = str(path or DEFAULT_DB)
+    path = str(path or os.environ.get("LIDINSPECT_DB") or DEFAULT_DB)
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)

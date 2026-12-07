@@ -222,3 +222,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 data/*.db
+
+# SQLite WAL side files (the demo seed data/demo/*.db is committed on purpose)
+data/*.db-wal
+data/*.db-shm
+*.db-wal
+*.db-shm
