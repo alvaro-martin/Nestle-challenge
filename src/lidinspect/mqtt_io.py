@@ -76,7 +76,8 @@ def handle_message(db, spec, payload: bytes) -> bool:
         return False
 
 
-def run_subscriber(db, spec, host=None, port=None):
+def run_subscriber(db, spec, host=None, port=None, on_stored=None):
+    """Subscribe and store events. on_stored(count) is called after each stored event (optional hook)."""
     h, p = broker_from_env()
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="lid-subscriber")
     count = {"n": 0}
@@ -90,6 +91,8 @@ def run_subscriber(db, spec, host=None, port=None):
             count["n"] += 1
             if count["n"] % 50 == 0:
                 print(f"[subscriber] stored {count['n']} inspections")
+            if on_stored:
+                on_stored(count["n"])
 
     client.on_connect, client.on_message = on_connect, on_message
     client.connect(host or h, port or p)
