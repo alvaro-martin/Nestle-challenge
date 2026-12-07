@@ -1,0 +1,15 @@
+# Lid specification, tolerances and constants.
+# NOTE: values are assumed (no Nestlé spec available). Change here, not in code.
+lid:
+  name: "Can end, 202 style (assumed)"
+  outer_diameter_mm: 54.0
+  thickness_mm: 0.21          # aluminium sheet
+tolerance:
+  diameter_mm: 0.30           # +/- around nominal
+  ovality_mm: 0.30            # max (major - minor) axis difference
+  dent_depth_mm: 0.25         # max local deviation from fitted ellipse
+imaging:
+  pixels_per_mm: 16.0         # fixed camera scale used by the generator
+  image_size_px: [1200, 1200]
+material:
+  aluminium_density_g_cm3: 2.70
