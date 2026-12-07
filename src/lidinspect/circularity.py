@@ -36,7 +36,7 @@ def waste_record(result, spec: Spec, lid_uid: str, meta: dict = None, ts: str = 
     return {
         "lid_uid": lid_uid, "ts": ts,
         "lot_id": meta.get("lot_id"), "machine_id": meta.get("machine_id"),
-        "shift": meta.get("shift"),
+        "shift": meta.get("shift"), "coil_batch": meta.get("coil_batch"),
         "defect_class": result.primary_defect, "mass_kg": mass,
         "route": route_for(result.primary_defect, spec),
         "co2e_wasted_kg": mass * spec.ef_primary,

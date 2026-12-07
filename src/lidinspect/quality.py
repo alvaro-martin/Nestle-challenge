@@ -39,6 +39,12 @@ class Result:
     primary_defect: str = "good"
     measurement: Measurement = None
 
+    @classmethod
+    def from_dict(cls, d: dict) -> "Result":
+        return cls(passed=d["passed"], defects=list(d["defects"]),
+                   primary_defect=d["primary_defect"],
+                   measurement=Measurement(**d["measurement"]))
+
     def to_dict(self) -> dict:
         """JSON-serialisable form, ready to store (SQLite) or publish (MQTT)."""
         return {"passed": self.passed, "defects": list(self.defects),
