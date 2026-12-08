@@ -13,7 +13,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from lidinspect import analytics, circularity, storage
+from lidinspect import analytics, charts, circularity, storage
 from lidinspect.config import load_spec
 from lidinspect.generator import render
 from lidinspect.quality import inspect, locate
@@ -22,8 +22,7 @@ from lidinspect.simulator import load_config
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "data" / "samples"
 SPEC = load_spec()
-# Okabe-Ito colour-blind-safe palette, one colour per defect class
-COLORS = {"oversize": "#E69F00", "oval": "#56B4E9", "dent": "#CC79A7", "scratch": "#009E73"}
+COLORS = charts.COLORS
 SENSORS = {"die_temp_c": "Die temperature (°C)", "press_force_kn": "Press force (kN)",
            "vibration_mm_s": "Vibration (mm/s)", "line_speed_cpm": "Line speed (lids/min)"}
 
@@ -179,13 +178,13 @@ def tab_quality(insp):
                     title="Defects by machine"))
 
     t = analytics.reject_trend(insp)
-    plot(px.line(t, x="ts", y="reject_rate", color="machine_id", markers=True,
+    plot(px.line(t, x="ts", y="reject_rate", color="machine_id", markers=True, render_mode="svg",
                  title="Reject rate (%) over time, 6-hour buckets", labels=dict(reject_rate="reject %", ts="")))
 
     st.markdown("#### Process sensors (simulated)")
     sensor = st.selectbox("Sensor", list(SENSORS), format_func=SENSORS.get)
     s = analytics.sensor_trend(insp, sensor)
-    fig = px.line(s, x="ts", y=sensor, color="machine_id", title=f"{SENSORS[sensor]}, 6-hour mean per machine")
+    fig = px.line(s, x="ts", y=sensor, color="machine_id", render_mode="svg", title=f"{SENSORS[sensor]}, 6-hour mean per machine")
     sim = load_config()
     h = sim["sensors"][sensor]
     fig.add_hrect(y0=h["mean"] - 2 * h["sd"], y1=h["mean"] + 2 * h["sd"], fillcolor="grey", opacity=0.15,
@@ -197,16 +196,11 @@ def tab_quality(insp):
     plot(fig)
 
     st.markdown("#### Control chart: measured diameter")
-    mu, lo, hi = analytics.spc_limits(insp)
-    fig = px.scatter(insp, x="ts", y="diameter_mm", color="defect_class", opacity=0.6,
-                     color_discrete_map={**COLORS, "good": "#999999"},
-                     title="Diameter per lid with mean ± 3σ (solid) and spec limits (dashed)")
-    for y, dash in ((mu, "solid"), (lo, "solid"), (hi, "solid")):
-        fig.add_hline(y=y, line_dash=dash, line_color="black", line_width=1)
-    nom, tol = SPEC.outer_diameter_mm, SPEC.tol_diameter_mm
-    for y in (nom - tol, nom + tol):
-        fig.add_hline(y=y, line_dash="dash", line_color="crimson")
-    plot(fig)
+    fig = charts.control_chart(insp, SPEC)
+    if fig is None:
+        st.info("No measured diameters in the current selection.")
+    else:
+        plot(fig)
 
 
 def tab_circularity(insp, waste):

@@ -107,3 +107,71 @@ def test_app_inspects_generated_lid(tmp_path, monkeypatch):
     next(b for b in at.button if "Save" in b.label).click().run()
     db = storage.connect(tmp_path / "x.db")
     assert db.execute("SELECT COUNT(*) FROM waste_records").fetchone()[0] == 1
+
+
+# --- control chart regression: blank rectangle when the browser has no WebGL -------------------
+import json  # noqa: E402
+import shutil  # noqa: E402
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from lidinspect import charts  # noqa: E402
+
+DEMO_DB = Path(__file__).resolve().parents[1] / "data" / "demo" / "lidinspect_demo.db"
+
+
+def _lids(n):
+    rng = np.random.default_rng(0)
+    return pd.DataFrame({"ts": pd.date_range("2026-12-04", periods=n, freq="3min", tz="UTC"),
+                         "diameter_mm": rng.normal(54.1, 0.07, n),
+                         "defect_class": rng.choice(["good", "good", "good", "oversize", "oval"], n)})
+
+
+def test_control_chart_never_uses_webgl_even_with_many_points():
+    """px.scatter auto-switches to scattergl above 1000 points; without WebGL that is a blank box."""
+    fig = charts.control_chart(_lids(1500), SPEC)
+    assert fig is not None
+    assert {t.type for t in fig.data} == {"scatter"}, "WebGL traces render blank without WebGL"
+    assert sum(len(t.x) for t in fig.data) == 1500 and all(len(t.y) for t in fig.data)
+    # mean, -3σ, +3σ and the two spec limits are all drawn
+    assert len(fig.layout.shapes) == 5
+
+
+def test_control_chart_empty_selection_returns_none():
+    assert charts.control_chart(_lids(0), SPEC) is None
+    assert charts.control_chart(_lids(5).assign(diameter_mm=np.nan), SPEC) is None
+
+
+def test_control_chart_single_lid_has_no_nan_limits():
+    fig = charts.control_chart(_lids(1), SPEC)
+    assert len(fig.data[0].x) == 1
+    assert len(fig.layout.shapes) == 2 and all(pd.notna(s.y0) for s in fig.layout.shapes)  # spec limits only
+
+
+@pytest.fixture
+def demo_db(tmp_path):
+    """Copy of the committed demo DB: opening it may touch the file, the original must stay pristine."""
+    dst = tmp_path / "demo.db"
+    shutil.copy(DEMO_DB, dst)
+    return dst
+
+
+def test_quality_tab_renders_demo_sized_data_without_webgl(demo_db, monkeypatch):
+    monkeypatch.setenv("LIDINSPECT_DB", str(demo_db))
+    at = AppTest.from_file(APP, default_timeout=120).run()
+    assert not at.exception
+    figs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+    assert len(figs) >= 8
+    types = {t["type"] for f in figs for t in f["data"]}
+    assert not {t for t in types if t.endswith("gl")}, types
+    ctl = next(f for f in figs if "Diameter per lid" in f["layout"]["title"]["text"])
+    assert sum(len(t["x"]) for t in ctl["data"]) > 1000
+
+
+def test_quality_tab_narrow_filter_still_draws_control_chart(demo_db, monkeypatch):
+    monkeypatch.setenv("LIDINSPECT_DB", str(demo_db))
+    at = AppTest.from_file(APP, default_timeout=120).run()
+    at.multiselect[0].set_value(["M1"]).run()
+    assert not at.exception
+    assert any("Diameter per lid" in c.proto.spec for c in at.get("plotly_chart"))
