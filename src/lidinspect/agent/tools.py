@@ -189,6 +189,74 @@ def circularity_kpis(ctx: Context, hours: float = None, machine: str = None, shi
     return k
 
 
+def machine_shift_status(ctx: Context, machine: str = None, shift: str = None, hours: float = None) -> dict:
+    """Status snapshot of a machine and/or shift slice versus the rest of the line.
+
+    Lids, rejects, reject rate and defect mix of the slice and of the rest, sensor means vs the rest
+    (sensor_defect_correlation), the worst coil lots inside the slice, and a verdict using the agent
+    thresholds: alert = the slice is a statistically significant offender AND its reject rate is above
+    reject_rate_threshold; watch = significant offender, or rate above the threshold, or flagged sensor
+    drift on the machine, or a sensor effect >= effect_threshold; otherwise normal.
+    """
+    df, _, h = ctx.window(hours)
+    machines, shifts = sorted(df["machine_id"].dropna().unique()), sorted(df["shift"].dropna().unique())
+    if machine and machine not in machines:
+        return {"error": f"unknown machine {machine!r}", "known_machines": machines}
+    if shift and shift not in shifts:
+        return {"error": f"unknown shift {shift!r}", "known_shifts": shifts}
+    mask = pd.Series(True, index=df.index)
+    if machine:
+        mask &= df["machine_id"] == machine
+    if shift:
+        mask &= df["shift"] == shift
+    sl, rest = df[mask], df[~mask]
+    label = " ".join(x for x in (machine, shift) if x) or "whole line"
+    if not len(sl):
+        return {"slice": label, "hours": h, "n": 0, "verdict": "no data", "reasons": ["no lids in the window"]}
+
+    def mix(d):
+        return {c: int((d["defect_class"] == c).sum()) for c in analytics.DEFECT_ORDER if (d["defect_class"] == c).any()}
+
+    def rate_mix(d):
+        return {c: float(n / len(d)) for c, n in mix(d).items()} if len(d) else {}
+
+    corr = sensor_defect_correlation(ctx, machine, shift, hours)
+    coils = []
+    for k, g in sl.groupby("coil_batch"):
+        if len(g) >= 5:
+            coils.append({"coil": str(k), "n": int(len(g)), "rejected": int(g["rejected"].sum()),
+                          "reject_rate": float(g["rejected"].mean())})
+    coils.sort(key=lambda r: (-r["reject_rate"], -r["n"]))
+    rate = float(sl["rejected"].mean())
+    cfg, reasons, level = ctx.cfg, [], 0
+    off = next((o for o in top_offenders(ctx, hours) if o["group"] == label), None)
+    if off:
+        level = 2 if rate > cfg["reject_rate_threshold"] else 1
+        reasons.append(f"significantly worse than the rest of the line on {off['basis']} (z={off['z']:.1f})")
+    elif rate > cfg["reject_rate_threshold"]:
+        level = max(level, 1)
+        reasons.append(f"reject rate {rate:.1%} above the {cfg['reject_rate_threshold']:.0%} threshold")
+    drifts = [d for d in sensor_drift(ctx, machine) if d["flagged"]] if machine else \
+        [d for d in sensor_drift(ctx) if d["flagged"]]
+    for d in drifts:
+        level = max(level, 1)
+        reasons.append(f"{d['machine']} {d['sensor']} drifting {d['change_over_window']:+.1f} over {d['window_hours']:.0f} h")
+    strong = [r for r in corr["sensors"] if abs(r["effect_d"]) >= cfg["effect_threshold"]]
+    for r in strong:
+        level = max(level, 1)
+        reasons.append(f"{r['sensor']} differs from the rest of the line (effect {r['effect_d']:+.1f}σ)")
+    if not reasons:
+        reasons.append("no threshold breached")
+    verdict = ["normal", "watch", "alert"][level]
+    ctx.log("machine_shift_status", {"machine": machine, "shift": shift, "hours": h}, f"{label}: {verdict}")
+    return {"slice": label, "machine": machine, "shift": shift, "hours": h, "n": int(len(sl)),
+            "rejected": int(sl["rejected"].sum()), "reject_rate": rate, "defect_mix": mix(sl),
+            "defect_rate_mix": rate_mix(sl), "rest_n": int(len(rest)),
+            "rest_reject_rate": float(rest["rejected"].mean()) if len(rest) else None,
+            "rest_defect_rate_mix": rate_mix(rest), "sensors": corr["sensors"], "top_coils": coils[:3],
+            "verdict": verdict, "reasons": reasons, "threshold": cfg["reject_rate_threshold"]}
+
+
 _FORBIDDEN = re.compile(r"\b(insert|update|delete|drop|alter|create|attach|detach|pragma|replace|vacuum)\b", re.I)
 
 

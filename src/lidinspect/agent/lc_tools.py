@@ -59,10 +59,20 @@ def make_tools(ctx: Context) -> list:
                     hours=hours, machine=machine, shift=shift)
 
     @tool
+    def machine_shift_status(machine: Optional[Literal["M1", "M2", "M3"]] = None,
+                             shift: Optional[Literal["morning", "afternoon", "night"]] = None,
+                             hours: Optional[float] = None) -> str:
+        """Status snapshot of one machine and/or shift: lids, reject rate and defect mix vs the rest of the
+        line, sensor means vs the rest, worst coil lots, and a verdict (normal / watch / alert). Use this for
+        "what is the status of M1 at morning?" style questions."""
+        return call(T.machine_shift_status, "machine_shift_status", {"machine": machine, "shift": shift, "hours": hours},
+                    machine=machine, shift=shift, hours=hours)
+
+    @tool
     def sql_query(query: str) -> str:
         """Run ONE read-only SELECT on the SQLite database (tables: inspections, sensor_readings,
         waste_records). Rows are capped."""
         return call(T.run_sql, "run_sql", {"query": query}, query=query)
 
     return [rate_by_group, find_top_offenders, sensor_vs_defects, detect_sensor_drift,
-            circularity_summary, sql_query]
+            circularity_summary, machine_shift_status, sql_query]

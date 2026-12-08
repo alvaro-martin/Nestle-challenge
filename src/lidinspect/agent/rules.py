@@ -208,10 +208,63 @@ def render_report(ev: dict, recs: list, mode: str = "rules", note: str = "") -> 
 
 # ---- rules-mode Q&A ---------------------------------------------------------
 
+_SHIFT_WORDS = {"morning": "morning", "manhã": "morning", "manha": "morning", "afternoon": "afternoon",
+                "tarde": "afternoon", "night": "night", "noite": "night"}
+_STATUS_WORDS = ("status", "how is", "how are", "how's", "state of", "condition", "health", "estado", "situação",
+                 "situacao", "como está", "como esta")
+_OTHER_INTENT = ("why", "cause", "drift", "trend", "recover", "recycl", "co2", "carbon", "emission", "waste",
+                 "alumin", "coil", "sensor", "kg", "por que", "porque")
+
+
+def parse_slice(q: str):
+    """(machine, shift, unknown_machine) from a question. Machine ids look like M1; shifts may be English or Portuguese."""
+    import re
+    machine = unknown = None
+    m = re.search(r"\bm\s?-?(\d+)\b", q)
+    if m:
+        machine = f"M{int(m.group(1))}"
+    shift = next((v for w, v in _SHIFT_WORDS.items() if re.search(rf"(?<!\w){w}(?!\w)", q)), None)
+    return machine, shift
+
+
+def render_status(st: dict) -> str:
+    if st.get("error"):
+        known = st.get("known_machines") or st.get("known_shifts")
+        return f"{st['error'][0].upper()}{st['error'][1:]}. Known: {', '.join(known)}."
+    if not st["n"]:
+        return f"No lids for {st['slice']} in the window."
+    mix = ", ".join(f"{c} {n}" for c, n in st["defect_mix"].items()) or "no defects"
+    rest_mix = ", ".join(f"{c} {_pct(r)}" for c, r in st["rest_defect_rate_mix"].items()) or "none"
+    L = [f"**Status of {st['slice']}: {st['verdict'].upper()}** (last {st['hours']:g} h)", "",
+         f"- Lids inspected: {st['n']}; rejected {st['rejected']} ({_pct(st['reject_rate'])}), "
+         + (f"rest of the line {_pct(st['rest_reject_rate'])} ({st['rest_n']} lids)" if st["rest_n"] else "no other lids to compare")
+         + f"; alert threshold {_pct(st['threshold'])}.",
+         f"- Defect mix of the slice: {mix}. Rest of the line (share of lids): {rest_mix}."]
+    if st["sensors"]:
+        L.append("- Sensors, slice vs rest of the line: " + "; ".join(
+            f"{SENSOR_NAMES[s['sensor']]} {s['mean_slice']:.1f} vs {s['mean_rest']:.1f} {SENSOR_UNITS[s['sensor']]} ({s['effect_d']:+.1f}σ)"
+            for s in st["sensors"]) + ".")
+    if st["top_coils"]:
+        L.append("- Top coil lots in this slice: " + "; ".join(
+            f"{c['coil']} {_pct(c['reject_rate'])} ({c['rejected']}/{c['n']})" for c in st["top_coils"]) + ".")
+    L.append("- Verdict basis: " + "; ".join(st["reasons"]) + ".")
+    return "\n".join(L)
+
+
 def answer_rules(ctx: Context, question: str) -> str:
     """Keyword intents mapped to tools. Labelled as rules mode."""
     q = question.lower()
     head = "*Rules mode (keyword intents, no LLM)*\n\n"
+    machine, shift = parse_slice(q)
+    has_status_word = any(w in q for w in _STATUS_WORDS)
+    if has_status_word or ((machine or shift) and not any(w in q for w in _OTHER_INTENT)):
+        if machine or shift:
+            return head + render_status(T.machine_shift_status(ctx, machine, shift))
+        alerts = T.check_alerts(ctx)
+        df, _, h = ctx.window()
+        return head + (f"Line status (last {h:g} h): {len(df)} lids, {_pct(df['rejected'].mean())} rejected. "
+                       + (f"{len(alerts)} alert(s): " + "; ".join(a["message"] for a in alerts) + "."
+                          if alerts else "No threshold breached."))
     if any(w in q for w in ("recover", "recycl", "kg", "alumin", "co2", "carbon", "emission", "waste")):
         k = T.circularity_kpis(ctx)
         if not k:
@@ -247,4 +300,4 @@ def answer_rules(ctx: Context, question: str) -> str:
                 f"{SENSOR_NAMES[s['sensor']]} {s['mean_slice']:.1f} vs {s['mean_rest']:.1f} {SENSOR_UNITS[s['sensor']]}" for s in c["sensors"]) + "."
         return head + txt
     return head + ("I can answer in rules mode about: reject rates by machine/shift/coil, root causes (\"why\"), "
-                   "sensor drift, and kg recovered/recycled/CO2e. Set an API key for free-form questions.")
+                   "sensor drift, kg recovered/recycled/CO2e, and the status of a machine/shift (e.g. \"status of M1 at morning\"). Set an API key for free-form questions.")

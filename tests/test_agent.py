@@ -10,7 +10,8 @@ from pathlib import Path
 
 from lidinspect.agent import graph, rules, tools as T
 from lidinspect.agent.context import Context, load_agent_config
-from lidinspect.agent.llm import DEFAULT_MODELS, get_llm, llm_settings, unverified_numbers
+from lidinspect.agent.llm import (DEFAULT_MODELS, failure_note, get_llm, llm_settings, model_kwargs, sanitize_error,
+                                  unverified_numbers)
 
 
 @pytest.fixture
@@ -197,6 +198,101 @@ def test_text_of_handles_block_content():
     from lidinspect.agent.llm import text_of
     assert text_of("hi") == "hi"
     assert text_of([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "ab"
+
+
+# ---- model-family parameters and provider error handling ---------------------------------------
+
+def test_model_kwargs_per_family():
+    assert model_kwargs("openai", "gpt-5.6-luna") == {"use_responses_api": True}
+    assert model_kwargs("openai", "gpt-5-mini") == {"use_responses_api": True}
+    assert model_kwargs("openai", "o3") == {"use_responses_api": True}
+    assert model_kwargs("openai", "gpt-4.1-mini") == {"temperature": 0}
+    assert model_kwargs("anthropic", "claude-x") == {}
+
+
+def test_get_llm_uses_responses_api_for_reasoning_models():
+    m = get_llm({"OPENAI_API_KEY": "sk-test-not-a-real-key"})
+    assert m.use_responses_api is True
+    m = get_llm({"OPENAI_API_KEY": "sk-test-not-a-real-key", "LLM_MODEL": "gpt-4.1-mini"})
+    assert not m.use_responses_api and m.temperature == 0
+
+
+class ProviderError(Exception):
+    def __init__(self, message):
+        super().__init__("Error code: 400 - " + message)
+        self.message = message
+
+
+def test_sanitize_error_shows_message_and_masks_keys():
+    secret = "sk-proj-SECRETSECRET1234567890"
+    e = ProviderError(f"Function tools with reasoning_effort are not supported; key {secret} Bearer abc.def " + "x" * 500)
+    out = sanitize_error(e, {"OPENAI_API_KEY": secret})
+    assert out.startswith("ProviderError: Function tools with reasoning_effort")
+    assert "SECRET" not in out and "abc.def" not in out and len(out) < 400 and out.endswith("…")
+    assert "Check LLM_MODEL" in failure_note(ProviderError("The model `bad` does not exist"), {})
+    assert "Check LLM_MODEL" not in failure_note(ProviderError("rate limit"), {})
+
+
+class _Boom(GenericFakeChatModel):
+    def invoke(self, *a, **k):
+        raise ProviderError("The model `bad-id` does not exist, key sk-abcdefghijklmnop")
+
+    def bind_tools(self, tools, **kw):
+        return self
+
+
+def test_report_failure_shows_sanitized_message_and_falls_back(ctx):
+    res = graph.run_report(ctx, _Boom(messages=iter([])))
+    assert res["mode"] == "rules" and "bad-id" in res["note"] and "does not exist" in res["note"]
+    assert "sk-abcdefghijklmnop" not in res["note"] and "Mode: rules" in res["report"]
+
+
+def test_ask_failure_shows_sanitized_message_and_falls_back(ctx):
+    a = graph.ask(ctx, "status of M2 night", _Boom(messages=iter([])))
+    assert a["mode"] == "rules" and "LLM call failed" in a["answer"] and "bad-id" in a["answer"]
+    assert "sk-abcdefghijklmnop" not in a["answer"] and "Status of M2 night" in a["answer"]
+
+
+# ---- status intent ------------------------------------------------------------------------------
+
+def test_status_tool_m2_night_is_alert_and_m1_morning_normal(ctx):
+    m2 = T.machine_shift_status(ctx, "M2", "night")
+    assert m2["verdict"] == "alert" and m2["reject_rate"] > ctx.cfg["reject_rate_threshold"]
+    assert m2["defect_mix"]["oval"] >= 5 and any(s["sensor"] == "die_temp_c" for s in m2["sensors"])
+    m1 = T.machine_shift_status(ctx, "M1", "afternoon")
+    assert m1["verdict"] == "normal" and m1["n"] > 0 and m1["rest_n"] > 0
+    m1m = T.machine_shift_status(ctx, "M1", "morning")  # planted COIL-B7 scratch lot runs on M1 morning
+    assert m1m["verdict"] == "alert" and m1m["top_coils"][0]["coil"] == "COIL-B7"
+    assert T.machine_shift_status(ctx, "M3", None)["verdict"] in ("watch", "alert")  # press-force drift
+
+
+def test_rules_status_m1_morning(ctx):
+    a = graph.ask(ctx, "What is the status of M1 at morning?", llm=None)["answer"]
+    st = T.machine_shift_status(ctx, "M1", "morning")
+    assert f"Status of M1 morning: {st['verdict'].upper()}" in a and "COIL-B7" in a and f"Lids inspected: {st['n']}" in a
+    assert f"{st['reject_rate'] * 100:.1f}%" in a and "rest of the line" in a and "die temperature" in a
+    assert unverified_numbers(a, st) == []
+
+
+def test_rules_status_m2_night_and_portuguese(ctx):
+    a = graph.ask(ctx, "status of M2 night", llm=None)["answer"]
+    assert "ALERT" in a and "oval" in a
+    assert "Status of M3 afternoon" in graph.ask(ctx, "estado da M3 de tarde", llm=None)["answer"]
+    assert "Status of M1 night" in graph.ask(ctx, "como está a M1 de noite?", llm=None)["answer"]
+
+
+def test_rules_status_unknown_machine(ctx):
+    a = graph.ask(ctx, "what is the status of M7?", llm=None)["answer"]
+    assert "Unknown machine 'M7'" in a and "M1, M2, M3" in a
+
+
+def test_why_question_still_uses_root_cause_intent(ctx):
+    assert "strongest hot spot is M2 night" in graph.ask(ctx, "Why is M2 night rejecting so much?", llm=None)["answer"]
+
+
+def test_status_tool_exposed_to_llm_agent(ctx):
+    from lidinspect.agent.lc_tools import make_tools
+    assert "machine_shift_status" in [t.name for t in make_tools(ctx)]
 
 
 # ---- dashboard tab ----------------------------------------------------------------------------

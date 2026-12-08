@@ -148,8 +148,8 @@ Accuracy on the 15 synthetic sample lids (ground truth known): **pass/fail and d
 ```
 
 - **Tools**: reject rate by machine, shift, coil and machine × shift; top offenders (two-proportion z-test against the rest of the line, per group and per defect class); sensor-versus-defect effect sizes; sensor drift (trend after removing shift effects, so the normal night-versus-day difference is not flagged); circularity KPIs; a read-only SQL tool (one SELECT, read-only connection, row cap).
-- **Rules mode** (default, no key): the report and the Q&A answers are templated text from the same tool outputs; every figure comes from tools. Q&A maps keywords (why, recover, drift, coil, machine, shift) to tools and is labelled "rules mode".
-- **LLM mode** (optional): set `OPENAI_API_KEY` in `.env` (see `.env.example`). Default model `gpt-5.6-luna`, override with `LLM_MODEL` (model ids change). The model writes the report and answers questions with a tool-calling agent; any number it states that cannot be traced to tool output makes the report fall back to the rules text, with a note. `python -m lidinspect.agent llm-check` tests your setup with one tiny call. With a key, evidence derived from the database (simulated data here) is sent to OpenAI.
+- **Rules mode** (default, no key): the report and the Q&A answers are templated text from the same tool outputs; every figure comes from tools. Q&A maps keywords (why, recover, drift, coil, machine, shift) to tools; "status of M1 at morning" (also Portuguese: manhã/tarde/noite) gives lids, reject rate and defect mix vs the rest of the line, sensor means, top coil lots and a normal/watch/alert verdict and is labelled "rules mode".
+- **LLM mode** (optional): set `OPENAI_API_KEY` in `.env` (see `.env.example`). Default model `gpt-5.6-luna`, override with `LLM_MODEL` in `.env` (also passed through `docker compose`; model ids change, list yours with the OpenAI models endpoint). `gpt-5*`/`o*` models are called through the Responses API (they reject function tools on chat completions while reasoning), other OpenAI models use chat completions. If a call fails, the provider's own (key-masked) error message is shown and the agent answers in rules mode. The model writes the report and answers questions with a tool-calling agent; any number it states that cannot be traced to tool output makes the report fall back to the rules text, with a note. `python -m lidinspect.agent llm-check` tests your setup with two tiny calls (plain and tool calling). With a key, evidence derived from the database (simulated data here) is sent to OpenAI.
 - Thresholds and the corrective-action playbook (generic, hand-written) are in `config/agent.yaml`.
 
 ## Local development (without Docker)
@@ -202,7 +202,7 @@ What this POC is not:
 - **Assumed numbers.** Specification, tolerances, thickness, collection and remelt rates and emission factors are placeholders, not Nestlé data. The avoided-waste figure is a model with one assumption.
 - **One lid type**, flat-disc mass (the real blank is larger), fixed camera scale, and uploaded photos must match that scale.
 - **Simple statistics** (z-tests, a linear trend); overlapping groups (for example "night" and "M2 night") are listed as secondary; confidence levels are heuristic.
-- **LLM path:** the OpenAI integration is tested offline with fake models and by building the agent with the real client class; no real provider call has been made in this repository, so run `python -m lidinspect.agent llm-check` once with your key.
+- **LLM path:** the OpenAI integration is tested offline with fake models and by building the agent with the real client class; the live path (report, Q&A, tool calling) was checked once by hand with `gpt-5.6-luna`; run `python -m lidinspect.agent llm-check` with your own key.
 - **Demo-grade deployment:** SQLite, anonymous MQTT, no authentication or TLS. Do not expose it publicly.
 
 What a pilot on a real line would need:
