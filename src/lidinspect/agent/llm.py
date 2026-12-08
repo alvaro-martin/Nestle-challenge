@@ -12,7 +12,8 @@ import re
 from pathlib import Path
 
 DEFAULT_PROVIDER = "openai"
-# Cost-effective OpenAI model with tool calling. Model ids change; override with LLM_MODEL.
+# Cheap OpenAI model with tool calling (listed by the OpenAI API for the project key and documented at
+# developers.openai.com/api/docs/models/gpt-5.6-luna). Model ids change; override with LLM_MODEL.
 DEFAULT_MODELS = {"openai": "gpt-5.6-luna"}
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -37,17 +38,65 @@ def llm_settings(env=None) -> dict:
             "has_key": bool(env.get("OPENAI_API_KEY")) if provider == "openai" else None}
 
 
+_REASONING_MODEL = re.compile(r"^(gpt-5|o\d)", re.I)
+
+
+def model_kwargs(provider: str, model: str, env=None) -> dict:
+    """Constructor arguments that the given model family supports.
+
+    OpenAI reasoning families (gpt-5*, o-series) reject `temperature`, and the newer ones reject function
+    tools on /v1/chat/completions while reasoning is on ("Function tools with reasoning_effort are not
+    supported ... use /v1/responses"). They are therefore sent through the Responses API, which supports
+    tools and reasoning together. Other OpenAI chat models (gpt-4*) use chat completions with temperature 0.
+    Other providers get no extra arguments.
+    """
+    if provider != "openai":
+        return {}
+    if _REASONING_MODEL.match(model or ""):
+        return {"use_responses_api": True}
+    return {"temperature": 0}
+
+
+def sanitize_error(exc, env=None, limit: int = 300) -> str:
+    """Short, key-free description of a provider error: its `message` (not just the class name)."""
+    env = os.environ if env is None else env
+    msg = getattr(exc, "message", None)
+    if not isinstance(msg, str) or not msg:
+        body = getattr(exc, "body", None)
+        msg = body.get("message") if isinstance(body, dict) and isinstance(body.get("message"), str) else str(exc)
+    msg = re.sub(r"^Error code: \d+ - ", "", " ".join(msg.split()))
+    secrets = [v for k, v in env.items() if isinstance(v, str) and len(v) >= 8 and ("KEY" in k or "TOKEN" in k or "SECRET" in k)]
+    for sec in secrets:
+        msg = msg.replace(sec, "***")
+    msg = re.sub(r"(sk|rk|pk)-[A-Za-z0-9_*\-]{4,}", "sk-***", msg)
+    msg = re.sub(r"(?i)(bearer\s+)\S+", r"\1***", msg)
+    if len(msg) > limit:
+        msg = msg[:limit - 1].rstrip() + "…"
+    return f"{type(exc).__name__}: {msg}"
+
+
+def failure_note(exc, env=None) -> str:
+    """Why the LLM could not be used, with a hint for the common fix (wrong/unsupported model id)."""
+    text = sanitize_error(exc, env)
+    low = text.lower()
+    hint = (" Check LLM_MODEL (a valid model id with tool calling is required)."
+            if "model" in low and any(w in low for w in ("not exist", "not found", "does not have access", "not supported", "invalid"))
+            else "")
+    return text + hint
+
+
 def get_llm(env=None):
     """Return a LangChain chat model, or None when no usable key/package is configured.
 
     Passing `env` (a dict) skips .env loading, which keeps tests independent of the real environment.
-    temperature is deliberately not set: reasoning-style OpenAI models reject non-default values.
+    Per-model-family arguments come from model_kwargs().
     """
     cfg = llm_settings(env)
     env = os.environ if env is None else env
     if not cfg["model"] or (cfg["provider"] == "openai" and not cfg["has_key"]):
         return None
     kwargs = {"api_key": env["OPENAI_API_KEY"]} if cfg["provider"] == "openai" else {}
+    kwargs.update(model_kwargs(cfg["provider"], cfg["model"], env))
     try:
         from langchain.chat_models import init_chat_model
         return init_chat_model(cfg["model"], model_provider=cfg["provider"], **kwargs)

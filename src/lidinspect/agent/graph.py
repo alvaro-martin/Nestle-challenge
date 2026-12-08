@@ -8,7 +8,7 @@ from typing import Any, TypedDict
 
 from . import prompts, rules, tools as T
 from .context import Context
-from .llm import get_llm, text_of, unverified_numbers
+from .llm import failure_note, get_llm, text_of, unverified_numbers
 
 
 class State(TypedDict, total=False):
@@ -51,7 +51,7 @@ def report(s: State) -> State:
             note = (f"LLM text rejected: unverified numbers {bad[:5]}; showing the rules report."
                     if bad else "LLM returned an empty report; showing the rules report.")
         except Exception as e:
-            note = f"LLM call failed ({type(e).__name__}); showing the rules report."
+            note = f"LLM call failed ({failure_note(e)}); showing the rules report."
         return {"report": rules.render_report(ev, recs, "rules", note), "mode": "rules", "note": note}
     return {"report": rules.render_report(ev, recs, "rules"), "mode": "rules", "note": ""}
 
@@ -120,6 +120,6 @@ def ask(ctx: Context, question: str, llm="auto") -> dict:
                 text += f"\n\n⚠ Some numbers could not be verified against tool outputs: {', '.join(bad[:5])}."
             return {"answer": text, "mode": "llm", "trace": ctx.trace}
         except Exception as e:
-            note = f"\n\n(LLM call failed: {type(e).__name__}; answered in rules mode.)"
+            note = f"\n\n(LLM call failed: {failure_note(e)}; answered in rules mode.)"
             return {"answer": rules.answer_rules(ctx, question) + note, "mode": "rules", "trace": ctx.trace}
     return {"answer": rules.answer_rules(ctx, question), "mode": "rules", "trace": ctx.trace}

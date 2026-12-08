@@ -47,8 +47,16 @@ def main():
             return
         try:
             print("reply:", llm_mod.text_of(model.invoke("Reply with the single word OK.").content).strip()[:80])
+            from langchain_core.tools import tool
+
+            @tool
+            def ping() -> str:
+                """Health check."""
+                return "pong"
+            calls = model.bind_tools([ping]).invoke("Call the ping tool.").tool_calls
+            print("tool calling:", "OK" if calls else "model answered without calling the tool")
         except Exception as e:  # report the error type and message only, never the key
-            print(f"LLM call failed: {type(e).__name__}: {str(e)[:300]}")
+            print(f"LLM call failed: {llm_mod.failure_note(e)}")
     else:
         print(json.dumps(tools.check_alerts(ctx), indent=2))
 
